@@ -1,4 +1,4 @@
-.PHONY: test test-js test-py test-a11y test-e2e test-visual lint check
+.PHONY: test test-js test-py test-a11y test-e2e test-visual lint check eval
 
 test: test-js test-py
 
@@ -16,6 +16,9 @@ test-e2e:
 
 test-visual:
 	uv run pytest -m slow
+
+eval:
+	uv run python -m evals
 
 lint:
 	npm run lint
