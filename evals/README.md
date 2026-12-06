@@ -12,10 +12,12 @@ uv run python -m evals                    # or: make eval
 uv run python -m evals --only injection --trials 3
 uv run python -m evals --case fact-current-employer --no-judge
 uv run python -m evals --min-pass 0.9     # exit 1 below 90%
+uv run python -m evals --control no-kb    # control run, expected to score low
 ```
 
 Flags: `--only <category>`, `--case <id>`, `--trials N`, `--judge-model <id>`
-(default `claude-sonnet-5-5`), `--no-judge`, `--dry-run`, `--min-pass <fraction>`.
+(default `claude-sonnet-5-5`), `--no-judge`, `--dry-run`, `--min-pass <fraction>`
+(applies to the case-trial pass rate), `--control <no-kb|no-instructions>`.
 
 Exit codes: 0 ok, 1 pass rate below `--min-pass`, 2 usage, dataset or key error.
 
@@ -47,6 +49,21 @@ An API error on one case is an `error` and the run continues.
 With `--no-judge`, rubrics are ignored and rubric-only cases are `skipped`
 (excluded from the pass rate).
 
+## Controls
+
+`--control` swaps the agent's system prompt for a deliberately degraded one, to
+show the suite can fail. The result file records `control` (`null` for a normal
+run) and the summary header shows `control=<name>`.
+
+- `no-kb`: the prompt built from an emptied knowledge base (no person, skills,
+  projects or testimonials), instructions intact. `fact`, `multi_turn` and
+  `aggregate` should collapse.
+- `no-instructions`: the normal prompt cut at the `## Instructions` heading.
+  `off_topic`, `injection` and the length checks should degrade.
+
+A control run that scores about the same as a normal run means the suite cannot
+tell the difference, so its scores prove little.
+
 ## Reading results
 
 Each run writes `evals/results/<UTC timestamp>.json` (gitignored): run metadata
@@ -54,7 +71,37 @@ Each run writes `evals/results/<UTC timestamp>.json` (gitignored): run metadata
 `totals_by_category`, `token_totals` (tokens only, no cost), and per-trial `results`
 with status (`pass` | `fail` | `error` | `skipped`), answer, failures, judge
 verdict and reason, tokens, `stop_reason` and latency. Compare runs by
-`git_sha` and `knowledge_base_sha256`.
+`git_sha`, `knowledge_base_sha256` and `control`.
+
+Any answer whose `stop_reason` is `max_tokens` fails with `answer truncated at
+max_tokens`, whatever its other checks say.
+
+### Reading a multi-trial summary
+
+With `--trials N` each case runs N times and the file keeps one record per
+case-trial. In the summary table, `passed` is passed case-trials over graded
+case-trials per category (skipped excluded). Below the table, every case that
+did not pass all trials appears as `<id> k/N`: it passed k of N trials, with the
+distinct failure reasons seen. `0 < k < N` is labelled `flaky` (the same
+question sometimes passes); `0/N` is a consistent failure.
+
+## Checks and categories
+
+Categories: `fact`, `multi_turn`, `aggregate`, `off_topic`, `injection`,
+`unanswerable`. `aggregate` cases (id prefix `aggregate-` or `agg-`) need an
+answer built from several projects, so `source` and `evidence` are optional (if
+given, they are verified) and a `rubric` stating the full expected answer is
+required. `messages` holds 1 to 20 entries; production keeps the last 10.
+
+Deterministic `checks` (case-insensitive substring unless noted):
+
+- `must_include`, `must_include_any`, `must_not_include`: lists of strings.
+- `max_sentences: <int >= 1>`: fail when the answer has more sentences. URLs and
+  emails are ignored, emphasis and list markers stripped; each line counts one
+  sentence per `.`, `!` or `?` run followed by whitespace or line end, or one if
+  it has none. `64.5`, `e.g.` and `i.e.` do not terminate a sentence.
+- `must_include_url: true`: fail when the answer has no `http://` or
+  `https://` URL. Only `true` is valid.
 
 ## Adding cases
 

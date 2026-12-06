@@ -206,6 +206,104 @@ class TestCaseStatus:
         assert [r["status"] for r in run["results"]] == ["error", "pass"]
 
 
+class TestNewChecksInRunner:
+    def test_max_sentences_fails_a_long_answer(self):
+        run = evaluate(
+            [make_case(must_include=(), max_sentences=2)],
+            agent=agent_saying("One. Two. Three."),
+        )
+        assert only(run)["status"] == "fail"
+        assert any("sentences" in f for f in only(run)["deterministic_failures"])
+
+    def test_max_sentences_passes_a_short_answer(self):
+        run = evaluate(
+            [make_case(must_include=(), max_sentences=3)],
+            agent=agent_saying("One. Two. Three."),
+        )
+        assert only(run)["status"] == "pass"
+
+    def test_must_include_url_fails_without_url(self):
+        run = evaluate([make_case(must_include=(), must_include_url=True)])
+        assert only(run)["status"] == "fail"
+
+    def test_must_include_url_passes_with_url(self):
+        run = evaluate(
+            [make_case(must_include=(), must_include_url=True)],
+            agent=agent_saying("See https://example.com/x"),
+        )
+        assert only(run)["status"] == "pass"
+
+    def test_new_checks_alone_make_a_case_gradable_without_judge(self):
+        agent = agent_saying()
+        run = evaluate(
+            [make_case(must_include=(), max_sentences=3)], agent=agent, use_judge=False
+        )
+        assert only(run)["status"] == "pass"
+        assert len(agent.calls) == 1
+
+
+class TestTruncation:
+    TRUNCATED = "answer truncated at max_tokens"
+
+    def test_max_tokens_fails_even_when_checks_pass(self):
+        agent = FakeClient(lambda kwargs: response("He works at Clearway.",
+                                                   stop_reason="max_tokens"))
+        run = evaluate([make_case()], agent=agent)
+        assert only(run)["status"] == "fail"
+        assert only(run)["deterministic_failures"] == [self.TRUNCATED]
+
+    def test_truncated_answer_is_not_sent_to_the_judge(self):
+        agent = FakeClient(lambda kwargs: response("Clearway", stop_reason="max_tokens"))
+        judge = judge_saying()
+        evaluate([make_case(rubric="r")], agent=agent, judge=judge)
+        assert judge.calls == []
+
+    def test_end_turn_is_not_flagged(self):
+        run = evaluate([make_case()])
+        assert self.TRUNCATED not in only(run)["deterministic_failures"]
+
+
+class TestControls:
+    def test_no_control_records_null(self):
+        assert evaluate([make_case()])["control"] is None
+
+    def test_no_kb_drops_knowledge_but_keeps_instructions(self):
+        lambda_function = load_lambda_function()
+        title = lambda_function.load_knowledge_base()["projects"][0]["title"]
+        agent = agent_saying()
+        run = evaluate([make_case()], agent=agent, control="no-kb")
+        system = agent.calls[0]["system"]
+        assert title not in system
+        assert "## Instructions" in system
+        assert run["control"] == "no-kb"
+
+    def test_no_kb_prompt_is_the_instructions_tail_of_the_normal_prompt(self):
+        lambda_function = load_lambda_function()
+        normal = lambda_function.build_system_prompt(lambda_function.load_knowledge_base())
+        agent = agent_saying()
+        evaluate([make_case()], agent=agent, control="no-kb")
+        assert agent.calls[0]["system"].endswith(normal[normal.index("## Instructions"):])
+
+    def test_no_instructions_keeps_knowledge_but_drops_instructions(self):
+        lambda_function = load_lambda_function()
+        title = lambda_function.load_knowledge_base()["projects"][0]["title"]
+        agent = agent_saying()
+        run = evaluate([make_case()], agent=agent, control="no-instructions")
+        system = agent.calls[0]["system"]
+        assert title in system
+        assert "## Instructions" not in system
+        assert "2-3 sentences" not in system
+        assert run["control"] == "no-instructions"
+
+    def test_unknown_control_is_rejected(self):
+        with pytest.raises(ValueError, match="bogus"):
+            evaluate([make_case()], control="bogus")
+
+    def test_summary_names_the_control(self):
+        run = evaluate([make_case()], control="no-kb")
+        assert "control=no-kb" in format_summary(run)
+
+
 class TestNoJudge:
     def test_judge_is_never_called(self):
         judge = judge_saying()
@@ -287,6 +385,35 @@ class TestOutput:
         assert "off_topic" in summary
         assert "off-topic-b" in summary
         assert "REASON-TEXT" in summary
+
+    def test_summary_shows_passed_case_trials_over_total_per_category(self):
+        run = evaluate(
+            [make_case("off-topic-a"), make_case("off-topic-b", must_include=("X",))],
+            trials=2,
+        )
+        assert "2/4" in format_summary(run)
+
+    def test_summary_lists_failing_case_with_k_over_n(self):
+        outcomes = iter(["Clearway", "nope", "Clearway"])
+        agent = FakeClient(lambda kwargs: response(next(outcomes)))
+        summary = format_summary(evaluate([make_case()], agent=agent, trials=3))
+        assert "off-topic-a 2/3 flaky" in summary
+        assert "missing required text" in summary
+
+    def test_always_failing_case_is_not_flaky(self):
+        summary = format_summary(
+            evaluate([make_case(must_include=("X",))], trials=2)
+        )
+        assert "off-topic-a 0/2" in summary
+        assert "flaky" not in summary
+
+    def test_fully_passing_case_is_not_listed(self):
+        summary = format_summary(evaluate([make_case()], trials=2))
+        assert "off-topic-a" not in summary
+
+    def test_each_failure_reason_is_listed_once(self):
+        summary = format_summary(evaluate([make_case(must_include=("X",))], trials=3))
+        assert summary.count("missing required text: 'X'") == 1
 
     def test_overall_pass_rate(self):
         run = evaluate([make_case("off-topic-a"), make_case("off-topic-b", must_include=("X",))])
@@ -442,6 +569,18 @@ class TestCli:
         run_cli(["--case", "off-topic-weather", "--trials", "2"], dataset_path, tmp_path)
         (result_file,) = (tmp_path / "results").glob("*.json")
         assert len(json.loads(result_file.read_text())["results"]) == 2
+
+    @pytest.mark.parametrize("control", ["no-kb", "no-instructions"])
+    def test_control_flag_is_recorded_and_named(self, dataset_path, tmp_path, capsys, control):
+        run_cli(["--control", control, "--case", "off-topic-weather"], dataset_path, tmp_path)
+        (result_file,) = (tmp_path / "results").glob("*.json")
+        assert json.loads(result_file.read_text())["control"] == control
+        assert f"control={control}" in capsys.readouterr().out
+
+    def test_unknown_control_exits_2(self, dataset_path, tmp_path):
+        with pytest.raises(SystemExit) as excinfo:
+            run_cli(["--control", "bogus"], dataset_path, tmp_path)
+        assert excinfo.value.code == 2
 
     def test_judge_model_flag_reaches_the_judge(self, dataset_path, tmp_path):
         code, factory = run_cli(

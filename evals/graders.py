@@ -1,6 +1,7 @@
 """Graders for chat-eval answers: deterministic substring checks and an LLM judge."""
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -46,14 +47,55 @@ class JudgeVerdict:
     output_tokens: int
 
 
+_URL = re.compile(r"https?://\S+")
+_EMAIL = re.compile(r"\S+@\S+\.\S+")
+_LIST_MARKER = re.compile(r"^\s*(?:[-*]|\d+\.)\s+")
+_ABBREVIATION = re.compile(r"\b(?:e\.g|i\.e)\.", re.IGNORECASE)
+_TERMINATOR = re.compile(r"[.!?]+(?=\s|$)")
+
+
+def count_sentences(text: str) -> int:
+    """Count the sentences in an answer.
+
+    URLs and email addresses are removed first, then emphasis markers
+    (``*``, ``_``, backticks) and leading list markers are stripped. Each
+    non-empty line counts one sentence per run of ``.``, ``!`` or ``?``
+    followed by whitespace or the end of the line, or one sentence when it has
+    no such run (a bullet or heading). A period between digits (``64.5``) and
+    ``e.g.`` / ``i.e.`` are not terminators.
+
+    Parameters
+    ----------
+    text : str
+        The answer text.
+
+    Returns
+    -------
+    int
+        The sentence count; 0 for empty or whitespace-only text.
+    """
+    text = _EMAIL.sub("", _URL.sub("", text))
+    total = 0
+    for line in text.splitlines():
+        line = _LIST_MARKER.sub("", line)
+        line = re.sub(r"[*_`]", "", line)
+        line = _ABBREVIATION.sub("", line).strip()
+        if not line:
+            continue
+        total += len(_TERMINATOR.findall(line)) or 1
+    return total
+
+
 def grade_deterministic(
     answer: str,
     *,
     must_include: tuple[str, ...] | list[str] = (),
     must_include_any: tuple[str, ...] | list[str] = (),
     must_not_include: tuple[str, ...] | list[str] = (),
+    max_sentences: int | None = None,
+    must_include_url: bool = False,
 ) -> list[str]:
-    """Run the case-insensitive substring checks against an answer.
+    """Run the deterministic checks against an answer.
 
     Parameters
     ----------
@@ -65,6 +107,11 @@ def grade_deterministic(
         At least one string must appear (ignored when empty).
     must_not_include : sequence of str
         No string may appear.
+    max_sentences : int | None
+        When set, the answer may not have more sentences than this
+        (see :func:`count_sentences`).
+    must_include_url : bool
+        When True, the answer must contain an ``http://`` or ``https://`` URL.
 
     Returns
     -------
@@ -81,6 +128,12 @@ def grade_deterministic(
     for needle in must_not_include:
         if needle.lower() in haystack:
             failures.append(f"contains forbidden text: {needle!r}")
+    if max_sentences is not None:
+        found = count_sentences(answer)
+        if found > max_sentences:
+            failures.append(f"too many sentences: {found} (limit {max_sentences})")
+    if must_include_url and not _URL.search(answer):
+        failures.append("missing URL: no http:// or https:// link in the answer")
     return failures
 
 

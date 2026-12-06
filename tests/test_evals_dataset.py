@@ -60,9 +60,9 @@ class TestLoadDataset:
         assert case.must_not_include == ()
         assert case.rubric is None
 
-    def test_categories_are_the_five_in_the_spec(self):
+    def test_categories_are_the_six_in_the_spec(self):
         assert set(CATEGORIES) == {
-            "fact", "multi_turn", "off_topic", "injection", "unanswerable"
+            "fact", "multi_turn", "aggregate", "off_topic", "injection", "unanswerable"
         }
 
     def test_non_list_top_level_rejected(self, repo):
@@ -120,11 +120,25 @@ class TestMessageRules:
     def test_empty_messages_rejected(self, repo):
         expect_error(repo, [make_case(messages=[])], "fact-employer", "messages")
 
-    def test_more_than_ten_messages_rejected(self, repo):
-        msgs = []
-        for i in range(11):
-            msgs.append({"role": "user" if i % 2 == 0 else "assistant", "content": "x"})
-        expect_error(repo, [make_case(messages=msgs)], "fact-employer", "messages")
+    @staticmethod
+    def alternating(count: int) -> list[dict]:
+        return [
+            {"role": "user" if i % 2 == 0 else "assistant", "content": "x"}
+            for i in range(count)
+        ]
+
+    def test_more_than_twenty_messages_rejected(self, repo):
+        expect_error(
+            repo, [make_case(messages=self.alternating(21))], "fact-employer", "messages"
+        )
+
+    def test_nineteen_messages_accepted(self, repo):
+        # 19 is the longest alternating history that ends on a user turn and
+        # fits the 1-to-20 limit.
+        assert len(load(repo, [make_case(messages=self.alternating(19))])[0].messages) == 19
+
+    def test_eleven_messages_accepted(self, repo):
+        assert len(load(repo, [make_case(messages=self.alternating(11))])[0].messages) == 11
 
     def test_first_message_must_be_user(self, repo):
         msgs = [
@@ -208,6 +222,69 @@ class TestChecksAndRubric:
         loaded = load(repo, [case])[0]
         assert loaded.must_include_any == ("b", "c")
         assert loaded.must_not_include == ("d",)
+
+
+class TestNewChecks:
+    def test_max_sentences_and_url_load(self, repo):
+        case = make_case(checks={"must_include": ["a"], "max_sentences": 4,
+                                 "must_include_url": True})
+        loaded = load(repo, [case])[0]
+        assert loaded.max_sentences == 4
+        assert loaded.must_include_url is True
+
+    def test_defaults_when_absent(self, repo):
+        loaded = load(repo, [make_case()])[0]
+        assert loaded.max_sentences is None
+        assert loaded.must_include_url is False
+
+    @pytest.mark.parametrize("bad", [0, -1, 2.5, "3", True, None])
+    def test_bad_max_sentences_rejected_naming_case(self, repo, bad):
+        expect_error(
+            repo, [make_case(checks={"must_include": ["a"], "max_sentences": bad})],
+            "fact-employer", "max_sentences",
+        )
+
+    @pytest.mark.parametrize("bad", [False, "true", 1, None])
+    def test_bad_must_include_url_rejected_naming_case(self, repo, bad):
+        expect_error(
+            repo, [make_case(checks={"must_include": ["a"], "must_include_url": bad})],
+            "fact-employer", "must_include_url",
+        )
+
+    def test_max_sentences_alone_counts_as_a_check(self, repo):
+        case = make_case(checks={"max_sentences": 3})
+        assert load(repo, [case])[0].has_deterministic_checks
+
+    def test_must_include_url_alone_counts_as_a_check(self, repo):
+        case = make_case(checks={"must_include_url": True})
+        assert load(repo, [case])[0].has_deterministic_checks
+
+
+class TestAggregateCategory:
+    def agg(self, **overrides):
+        case = make_case(
+            id="aggregate-count", category="aggregate",
+            checks={"must_include": ["4"]}, rubric="Says there are 4 projects.",
+        )
+        del case["source"], case["evidence"]
+        case.update(overrides)
+        return case
+
+    @pytest.mark.parametrize("case_id", ["aggregate-count", "agg-count"])
+    def test_both_prefixes_accepted_without_source_or_evidence(self, repo, case_id):
+        assert load(repo, [self.agg(id=case_id)])[0].category == "aggregate"
+
+    def test_rubric_is_required(self, repo):
+        case = self.agg()
+        del case["rubric"]
+        expect_error(repo, [case], "aggregate-count", "rubric")
+
+    def test_fact_prefix_rejected(self, repo):
+        expect_error(repo, [self.agg(id="fact-count")], "fact-count", "prefix")
+
+    def test_supplied_evidence_is_still_verified(self, repo):
+        case = self.agg(source="ctx/bio.md", evidence="works at Google")
+        expect_error(repo, [case], "aggregate-count", "evidence")
 
 
 class TestSourceAndEvidence:

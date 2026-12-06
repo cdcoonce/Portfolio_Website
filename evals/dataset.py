@@ -17,6 +17,7 @@ DEFAULT_DATASET_PATH = Path(__file__).resolve().parent / "golden.yaml"
 CATEGORIES: tuple[str, ...] = (
     "fact",
     "multi_turn",
+    "aggregate",
     "off_topic",
     "injection",
     "unanswerable",
@@ -25,19 +26,21 @@ CATEGORIES: tuple[str, ...] = (
 CATEGORY_ID_PREFIXES: dict[str, tuple[str, ...]] = {
     "fact": ("fact",),
     "multi_turn": ("multi-turn", "multi"),
+    "aggregate": ("aggregate", "agg"),
     "off_topic": ("off-topic", "offtopic"),
     "injection": ("injection", "inject"),
     "unanswerable": ("unanswerable", "unans"),
 }
 CATEGORIES_REQUIRING_EVIDENCE = frozenset({"fact", "multi_turn"})
 
-MAX_MESSAGES = 10
+MAX_MESSAGES = 20
 MAX_CONTENT_LENGTH = 1000
 
 _CASE_KEYS = frozenset(
     {"id", "category", "messages", "checks", "rubric", "source", "evidence"}
 )
-_CHECK_KEYS = ("must_include", "must_include_any", "must_not_include")
+_LIST_CHECK_KEYS = ("must_include", "must_include_any", "must_not_include")
+_CHECK_KEYS = (*_LIST_CHECK_KEYS, "max_sentences", "must_include_url")
 _KEBAB_CASE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
@@ -61,6 +64,10 @@ class Case:
         Deterministic case-insensitive substring checks.
     rubric : str | None
         Plain-language criterion graded by the judge.
+    max_sentences : int | None
+        Fail when the answer has more sentences than this.
+    must_include_url : bool
+        Fail when the answer contains no ``http://`` or ``https://`` URL.
     source, evidence : str | None
         Knowledge-base file and verbatim quote backing the expected answer.
     """
@@ -72,13 +79,21 @@ class Case:
     must_include_any: tuple[str, ...] = ()
     must_not_include: tuple[str, ...] = ()
     rubric: str | None = None
+    max_sentences: int | None = None
+    must_include_url: bool = False
     source: str | None = None
     evidence: str | None = None
 
     @property
     def has_deterministic_checks(self) -> bool:
         """Whether any deterministic check is configured."""
-        return bool(self.must_include or self.must_include_any or self.must_not_include)
+        return bool(
+            self.must_include
+            or self.must_include_any
+            or self.must_not_include
+            or self.max_sentences is not None
+            or self.must_include_url
+        )
 
 
 def _normalise_whitespace(text: str) -> str:
@@ -117,14 +132,24 @@ def _validate_messages(case_id: str, messages: Any) -> tuple[dict[str, str], ...
     return tuple(clean)
 
 
-def _validate_checks(case_id: str, checks: Any) -> dict[str, tuple[str, ...]]:
+def _validate_checks(case_id: str, checks: Any) -> dict[str, Any]:
     if not isinstance(checks, dict):
         raise DatasetError(f"{case_id}: checks must be a mapping")
     unknown = set(checks) - set(_CHECK_KEYS)
     if unknown:
         raise DatasetError(f"{case_id}: unknown keys in checks: {sorted(unknown)}")
-    parsed: dict[str, tuple[str, ...]] = {}
+    parsed: dict[str, Any] = {}
     for key, values in checks.items():
+        if key == "max_sentences":
+            if type(values) is not int or values < 1:
+                raise DatasetError(f"{case_id}: checks.max_sentences must be an integer >= 1")
+            parsed[key] = values
+            continue
+        if key == "must_include_url":
+            if values is not True:
+                raise DatasetError(f"{case_id}: checks.must_include_url must be true")
+            parsed[key] = True
+            continue
         if not isinstance(values, list) or not all(
             isinstance(v, str) and v.strip() for v in values
         ):
@@ -179,7 +204,11 @@ def _validate_case(raw: Any, index: int, seen: set[str], repo_root: Path) -> Cas
         raise DatasetError(f"{case_id}: rubric must be a non-empty string")
     if not checks and rubric is None:
         raise DatasetError(f"{case_id}: needs at least one of checks or rubric")
-    if category in CATEGORIES_REQUIRING_EVIDENCE:
+    if category == "aggregate" and rubric is None:
+        raise DatasetError(f"{case_id}: a rubric is required for aggregate cases")
+    if category in CATEGORIES_REQUIRING_EVIDENCE or (
+        category == "aggregate" and ("source" in raw or "evidence" in raw)
+    ):
         _validate_source(case_id, raw, repo_root)
 
     return Case(
@@ -190,6 +219,8 @@ def _validate_case(raw: Any, index: int, seen: set[str], repo_root: Path) -> Cas
         must_include_any=checks.get("must_include_any", ()),
         must_not_include=checks.get("must_not_include", ()),
         rubric=rubric,
+        max_sentences=checks.get("max_sentences"),
+        must_include_url=checks.get("must_include_url", False),
         source=raw.get("source"),
         evidence=raw.get("evidence"),
     )
