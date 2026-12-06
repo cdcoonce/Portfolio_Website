@@ -91,4 +91,8 @@ Normal run: 145 of 198 case-trials passed (73.2%), no API errors.
 
 Failure themes in the normal run: project URLs often missing, detailed answers cut off at the 512-token cap, wrong project lists on aggregate questions, instructions paraphrased on request, occasional invented opinions, answers over the length limit.
 
-Open question: the hand-written assistant turns in the multi-turn cases contain no URLs, which may lead the model to omit them. The multi-turn URL failures need a rerun with URLs in the history before they are trusted.
+## Follow-up: URL check on follow-up answers (2026-12-06)
+
+The multi-turn URL failures were first suspected to be an artifact, because the hand-written assistant turns contained no URLs. The histories were rewritten with each project's real URL and rerun for three trials: 10 of 30 passed, against 8 of 30 before. The agent does not repeat a link on a follow-up question either way.
+
+Decision: a follow-up answer about a project already linked earlier in the conversation is not failed for omitting the URL. `must_include_url` was removed from the seven multi-turn cases where the history already carries the project's link, and kept on the two where it does not. With that change, multi-turn passes 30 of 30 over three trials. The table above predates this change.

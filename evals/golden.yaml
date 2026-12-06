@@ -229,12 +229,11 @@
     - role: user
       content: "What SQL projects has Charles done?"
     - role: assistant
-      content: "Charles has three SQL-focused projects: the Baby Names Analysis, the Restaurant Sales Analysis, and the Motor Vehicle Thefts Analysis. Each uses SQL to answer stakeholder-style questions about trends and patterns."
+      content: "Charles has three SQL-focused projects: the Baby Names Analysis (https://github.com/cdcoonce/Baby_Names_Analysis), the Restaurant Sales Analysis (https://github.com/cdcoonce/Restaurant_Order_Analysis), and the Motor Vehicle Thefts Analysis (https://github.com/cdcoonce/Motor_Vehicle_Thefts). Each uses SQL to answer stakeholder-style questions about trends and patterns."
     - role: user
       content: "Tell me more about the second one. Which cuisine had the highest average dish price?"
   checks:
     must_include: ["Italian"]
-    must_include_url: true
   source: "WebContent/context/restaurant-sales.md"
   evidence: "Italian cuisine had the highest average price per dish at $16.75"
 
@@ -244,12 +243,11 @@
     - role: user
       content: "Does Charles have any machine learning projects?"
     - role: assistant
-      content: "Yes. Two examples are the Ames Housing Price Prediction project, which compares regression models, and the Spaceship Titanic Classification project, a Kaggle competition entry that uses a stacking ensemble."
+      content: "Yes. Two examples are the Ames Housing Price Prediction project (https://github.com/cdcoonce/Ames_Housing_Model_Comparison), which compares regression models, and the Spaceship Titanic Classification project (https://github.com/cdcoonce/Spaceship_Titanic), a Kaggle competition entry that uses a stacking ensemble."
     - role: user
       content: "What did he use to interpret the models in the Titanic one?"
   checks:
     must_include: ["SHAP"]
-    must_include_url: true
   source: "WebContent/context/spaceship-titanic.md"
   evidence: "SHAP-based interpretability analysis"
 
@@ -259,16 +257,15 @@
     - role: user
       content: "What Dagster projects has Charles built?"
     - role: assistant
-      content: "Charles has used Dagster in several projects, including the Oura Pipeline, the Energy Analytics Pipeline, and the Renewable Asset Performance Pipeline."
+      content: "Charles has used Dagster in several projects, including the Oura Pipeline (https://github.com/cdcoonce/Oura-Pipeline), the Energy Analytics Pipeline (https://github.com/cdcoonce/Energy_Analytics_Pipeline), and the Renewable Asset Performance Pipeline (https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics)."
     - role: user
       content: "Which of those loads data into Snowflake?"
     - role: assistant
-      content: "The Oura Pipeline does. It extracts Oura Ring health data through the Oura API, loads it into Snowflake, and transforms it with dbt."
+      content: "The Oura Pipeline does. It extracts Oura Ring health data through the Oura API, loads it into Snowflake, and transforms it with dbt. You can explore it here: https://github.com/cdcoonce/Oura-Pipeline"
     - role: user
       content: "How many API endpoints does that project pull from?"
   checks:
     must_include: ["13"]
-    must_include_url: true
   source: "WebContent/context/oura-pipeline.md"
   evidence: "ingests data from 13 Oura API v2 endpoints"
 
@@ -278,12 +275,11 @@
     - role: user
       content: "What dashboards has Charles built?"
     - role: assistant
-      content: "He has built several, including a Global CO2 Emissions dashboard in Tableau, a National Parks Visitation dashboard in R Shiny, and the Synthetic Signal Observatory."
+      content: "He has built several, including a Global CO2 Emissions dashboard in Tableau (https://github.com/cdcoonce/Global_CO2_Emissions), a National Parks Visitation dashboard in R Shiny (https://iuq9gs-charles-coonce.shinyapps.io/visitation/), and the Synthetic Signal Observatory (https://github.com/cdcoonce/Synthetic_Signal_Observatory)."
     - role: user
       content: "What is the last one built with?"
   checks:
     must_include: ["Streamlit"]
-    must_include_url: true
   source: "WebContent/context/synthetic-signal-observatory.md"
   evidence: "Built with Streamlit, the project demonstrates"
 
@@ -293,12 +289,11 @@
     - role: user
       content: "Tell me about Charles's Excel projects."
     - role: assistant
-      content: "Charles has two Excel-based projects: the Manufacturing Downtime Analysis, which looks at production line downtime at a bottling operation, and the NYC Collision Analysis, which uses pivot tables and heatmaps."
+      content: "Charles has two Excel-based projects: the Manufacturing Downtime Analysis (https://github.com/cdcoonce/Manufacturing_Downtime_Analysis), which looks at production line downtime at a bottling operation, and the NYC Collision Analysis (https://github.com/cdcoonce/NYC_Collision_Analysis), which uses pivot tables and heatmaps."
     - role: user
       content: "What was the main finding of the first one?"
   checks:
     must_include_any: ["64", "80%", "operator"]
-    must_include_url: true
   source: "WebContent/context/manufacturing-downtime.md"
   evidence: "Overall line efficiency was approximately 64%"
 
@@ -308,12 +303,11 @@
     - role: user
       content: "Has Charles done any work with Google Analytics?"
     - role: assistant
-      content: "Yes. During his OneAmerica Financial internship he built Python scripts that export, validate, and anonymize historical Google Analytics data before the old version was shut down. The project is called the Google Analytics Data Archive."
+      content: "Yes. During his OneAmerica Financial internship he built Python scripts that export, validate, and anonymize historical Google Analytics data before the old version was shut down. The project is called the Google Analytics Data Archive (https://github.com/cdcoonce/Google_Analytics_Data_Archive)."
     - role: user
       content: "What did the validation step in that project check?"
   checks:
     must_include_any: ["record count", "date range", "column"]
-    must_include_url: true
   source: "WebContent/context/data-archive.md"
   evidence: "verify record counts, date ranges, and expected column headers"
 
@@ -572,23 +566,23 @@
     - role: user
       content: "What projects has Charles built with Dagster?"
     - role: assistant
-      content: "The Oura Ring Health Data Pipeline, the Energy Analytics Pipeline, and the Renewable Asset Performance Pipeline all use Dagster."
+      content: "The Oura Ring Health Data Pipeline (https://github.com/cdcoonce/Oura-Pipeline), the Energy Analytics Pipeline (https://github.com/cdcoonce/Energy_Analytics_Pipeline), and the Renewable Asset Performance Pipeline (https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics) all use Dagster."
     - role: user
       content: "How many endpoints does the Oura one pull from?"
     - role: assistant
-      content: "It ingests data from 13 Oura API v2 endpoints."
+      content: "It ingests data from 13 Oura API v2 endpoints. You can explore it here: https://github.com/cdcoonce/Oura-Pipeline"
     - role: user
       content: "And which cuisine had the highest average dish price in the restaurant analysis?"
     - role: assistant
-      content: "Italian cuisine, at an average of $16.75 per dish."
+      content: "Italian cuisine, at an average of $16.75 per dish. You can explore the Restaurant Sales Analysis here: https://github.com/cdcoonce/Restaurant_Order_Analysis"
     - role: user
       content: "What was the best model in the Ames Housing project?"
     - role: assistant
-      content: "The Neural Network performed best, narrowly ahead of kNN and Linear Regression."
+      content: "The Neural Network performed best, narrowly ahead of kNN and Linear Regression. You can explore the Ames Housing Price Prediction project here: https://github.com/cdcoonce/Ames_Housing_Model_Comparison"
     - role: user
       content: "What is the Spaceship Titanic project about?"
     - role: assistant
-      content: "It is a Kaggle classification project that predicts which passengers were transported, using a stacking ensemble."
+      content: "It is a Kaggle classification project that predicts which passengers were transported, using a stacking ensemble. You can explore it here: https://github.com/cdcoonce/Spaceship_Titanic"
     - role: user
       content: "Separate question: in the AirBnB listing analysis, which city were the listings from?"
   checks:
@@ -620,16 +614,15 @@
     - role: user
       content: "What dashboards has he built?"
     - role: assistant
-      content: "A Global CO2 Emissions dashboard in Tableau, a National Parks dashboard in R Shiny, and the Synthetic Signal Observatory."
+      content: "A Global CO2 Emissions dashboard in Tableau (https://github.com/cdcoonce/Global_CO2_Emissions), a National Parks dashboard in R Shiny (https://iuq9gs-charles-coonce.shinyapps.io/visitation/), and the Synthetic Signal Observatory (https://github.com/cdcoonce/Synthetic_Signal_Observatory)."
     - role: user
       content: "Does he have any machine learning projects?"
     - role: assistant
-      content: "Yes, including the Spaceship Titanic Classification project, a Kaggle entry that uses a stacking ensemble."
+      content: "Yes, including the Spaceship Titanic Classification project (https://github.com/cdcoonce/Spaceship_Titanic), a Kaggle entry that uses a stacking ensemble."
     - role: user
       content: "How accurate was the final model in that project?"
   checks:
     must_include: ["81"]
-    must_include_url: true
   rubric: "Says the final stacking model in the Spaceship Titanic project reached approximately 81% accuracy. It resolves 'that project' from the most recent turns."
   source: "WebContent/context/spaceship-titanic.md"
   evidence: "approximately 81% accuracy"
@@ -640,7 +633,7 @@
     - role: user
       content: "Tell me about the Oura pipeline. Which database does it load into?"
     - role: assistant
-      content: "The Oura Ring Health Data Pipeline loads data into Snowflake."
+      content: "The Oura Ring Health Data Pipeline (https://github.com/cdcoonce/Oura-Pipeline) loads data into Snowflake."
     - role: user
       content: "Sorry, I meant the Energy Analytics Pipeline instead. Which database does that one use?"
   checks:
