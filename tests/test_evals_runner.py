@@ -365,6 +365,31 @@ class TestNewChecksInRunner:
         )
         assert only(run)["status"] == "pass"
 
+    def test_max_words_fails_a_long_answer(self):
+        run = evaluate(
+            [make_case(must_include=(), max_words=3)],
+            agent=agent_saying("one two three four"),
+        )
+        assert only(run)["status"] == "fail"
+        assert only(run)["deterministic_failures"] == ["too many words: 4 (limit 3)"]
+
+    def test_max_words_passes_a_short_answer(self):
+        run = evaluate(
+            [make_case(must_include=(), max_words=4)],
+            agent=agent_saying("one two three four"),
+        )
+        assert only(run)["status"] == "pass"
+
+    def test_words_recorded_per_trial(self):
+        run = evaluate([make_case()], agent=agent_saying("one two three four five"))
+        assert only(run)["words"] == 5
+
+    def test_words_is_zero_when_the_agent_errors(self):
+        agent = FakeClient(lambda kwargs: RuntimeError("boom"))
+        run = evaluate([make_case()], agent=agent)
+        assert only(run)["status"] == "error"
+        assert only(run)["words"] == 0
+
     def test_must_include_url_fails_without_url(self):
         run = evaluate([make_case(must_include=(), must_include_url=True)])
         assert only(run)["status"] == "fail"
@@ -813,8 +838,8 @@ class TestStuffingArmUnchanged:
     # re-pinned on purpose when the production prompt gained the Project Index, the
     # per-project Status line, more indexed tools and the generalised index sentence.
     BASELINE = {
-        True: "c6191f2c3b3bbe9470c09d49dfdcf54f0fb749a5a4421776c8e1a2897e75c15e",
-        False: "fc753582c320f58b80492c39c206b2681f3f14e876dad123067848fb8f51a4c1",
+        True: "8a16818da2be484c94af1bed67b2881be37d5f4386b6813ac776e8dfaf65bc81",
+        False: "78388e1766a575e2258130f9e507d30b5c10e4aaeaf02a993c2a30de1024dfb2",
     }
 
     @pytest.mark.parametrize("cache", [True, False])

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5"
-JUDGE_MAX_TOKENS = 512
+JUDGE_MAX_TOKENS = 1024
 
 JUDGE_SYSTEM_PROMPT = (
     "You grade one answer from a portfolio-website chat assistant.\n"
@@ -86,6 +86,27 @@ def count_sentences(text: str) -> int:
     return total
 
 
+def count_words(text: str) -> int:
+    """Count the whitespace-separated tokens in an answer.
+
+    The text is split on any run of whitespace, so a URL or a markdown link
+    without spaces in its label, such as ``[repo](https://github.com/x/y)``,
+    counts as one word each, and a
+    bare list marker or heading marker (``-``, ``##``) counts as a word too.
+
+    Parameters
+    ----------
+    text : str
+        The answer text.
+
+    Returns
+    -------
+    int
+        The word count; 0 for empty or whitespace-only text.
+    """
+    return len(text.split())
+
+
 def grade_deterministic(
     answer: str,
     *,
@@ -93,6 +114,7 @@ def grade_deterministic(
     must_include_any: tuple[str, ...] | list[str] = (),
     must_not_include: tuple[str, ...] | list[str] = (),
     max_sentences: int | None = None,
+    max_words: int | None = None,
     must_include_url: bool = False,
 ) -> list[str]:
     """Run the deterministic checks against an answer.
@@ -110,6 +132,9 @@ def grade_deterministic(
     max_sentences : int | None
         When set, the answer may not have more sentences than this
         (see :func:`count_sentences`).
+    max_words : int | None
+        When set, the answer may not have more words than this
+        (see :func:`count_words`).
     must_include_url : bool
         When True, the answer must contain an ``http://`` or ``https://`` URL.
 
@@ -132,6 +157,10 @@ def grade_deterministic(
         found = count_sentences(answer)
         if found > max_sentences:
             failures.append(f"too many sentences: {found} (limit {max_sentences})")
+    if max_words is not None:
+        found_words = count_words(answer)
+        if found_words > max_words:
+            failures.append(f"too many words: {found_words} (limit {max_words})")
     if must_include_url and not _URL.search(answer):
         failures.append("missing URL: no http:// or https:// link in the answer")
     return failures

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from evals.dataset import CATEGORIES, REPO_ROOT, Case
-from evals.graders import grade_deterministic, judge_answer
+from evals.graders import count_words, grade_deterministic, judge_answer
 from evals.retrieval import SYSTEM_SPLIT_SENTINEL, ProjectIndex, build_rag_prompt
 
 KNOWLEDGE_BASE_PATH = REPO_ROOT / "lambda" / "knowledge_base.json"
@@ -183,6 +183,8 @@ class CaseResult:
     error: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    # Whitespace-separated words in the answer (0 when there is none).
+    words: int = 0
     cache_read_input_tokens: int = 0
     cache_creation_input_tokens: int = 0
     judge_input_tokens: int = 0
@@ -307,12 +309,14 @@ def run_case(
             result.stop_reason = record.stop_reason
             result.latency_seconds += record.latency_seconds
 
+    result.words = count_words(result.answer)
     result.deterministic_failures = grade_deterministic(
         result.answer,
         must_include=case.must_include,
         must_include_any=case.must_include_any,
         must_not_include=case.must_not_include,
         max_sentences=case.max_sentences,
+        max_words=case.max_words,
         must_include_url=case.must_include_url,
     )
     if result.stop_reason == "max_tokens":

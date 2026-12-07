@@ -10,6 +10,7 @@ from evals.graders import (
     JudgeError,
     build_judge_request,
     count_sentences,
+    count_words,
     grade_deterministic,
     judge_answer,
 )
@@ -91,6 +92,34 @@ class TestMaxSentences:
 
     def test_unset_is_not_checked(self):
         assert grade("One. Two. Three. Four. Five.") == []
+
+
+class TestCountWords:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("", 0),
+            ("   \n\t ", 0),
+            ("one", 1),
+            ("  one   two\nthree\t four  ", 4),
+            ("See https://example.com/a/b for more", 4),
+            ("Read [repo](https://github.com/x/y) now", 3),
+        ],
+    )
+    def test_counts_whitespace_separated_tokens(self, text, expected):
+        assert count_words(text) == expected
+
+
+class TestMaxWords:
+    def test_passes_at_the_limit(self):
+        assert grade("one two three", max_words=3) == []
+
+    def test_fails_over_the_limit_naming_both_numbers(self):
+        failures = grade("one two three four", max_words=3)
+        assert failures == ["too many words: 4 (limit 3)"]
+
+    def test_unset_is_not_checked(self):
+        assert grade("word " * 500) == []
 
 
 class TestMustIncludeUrl:
