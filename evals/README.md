@@ -134,7 +134,14 @@ are never capped. The tools arm builds the agent as production does, so the cap 
 on; `--no-length-cap` turns it off for a comparison. The other arms never use it
 (their requests stay as pinned). Each trial records `length_capped`, the run
 records `length_cap`, and the summary prints `length cap: on; capped trials=k/N`.
-A capped answer is not an `answer truncated at max_tokens` failure. On a capped
+Lists are detected generously (fail open): one bullet or numbered line, one
+markdown table row, or a URL followed later by more text (one paragraph per item)
+is enough. A capped answer is up to 150 words plus the appended link (the link
+comes from the project named in the answer, else the one sharing the most
+distinctive title words with the answer and the question, else none). The cap checks
+every model call, so a prose preamble over 150 words before a tool call would be
+returned as the answer. Mid-stream transport errors are mapped to the same 502 as an
+API error. A capped answer is not an `answer truncated at max_tokens` failure. On a capped
 turn the token fields are partial: input and cache counts are real, `output_tokens`
 is the stream snapshot's placeholder, not the final count.
 
