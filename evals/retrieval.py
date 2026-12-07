@@ -250,10 +250,13 @@ def _stable_sections(lambda_module: Any, knowledge_base: dict) -> dict[str, str]
 
 def _catalogue(knowledge_base: dict) -> str:
     projects = knowledge_base["projects"]
-    lines = [
-        f"- {p['title']}{f' ({p['date']})' if p.get('date') else ''} {p.get('url', '')}".rstrip()
-        for p in projects
-    ]
+    lines = []
+    for p in projects:
+        # Built in steps, not as a nested f-string: reusing a quote inside an
+        # f-string expression is a syntax error before Python 3.12, and CI
+        # runs 3.11.
+        date = f" ({p['date']})" if p.get("date") else ""
+        lines.append(f"- {p['title']}{date} {p.get('url', '')}".rstrip())
     return f"## Project Catalogue ({len(projects)} total)\n" + "\n".join(lines)
 
 
