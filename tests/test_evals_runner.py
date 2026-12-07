@@ -127,6 +127,12 @@ class TestRecordingClient:
 CACHE_BLOCK = {"type": "ephemeral"}
 
 
+def assert_no_cache_control(system) -> None:
+    """The agent's system argument carries no cache marker (string or block list)."""
+    assert "cache_control" not in json.dumps(system)
+    assert system and (isinstance(system, str) or system[0]["text"])
+
+
 class TestPromptCaching:
     def create(self, client, *, enabled=True, system="SYSTEM TEXT", **extra):
         recorder = RecordingClient(client, cache_system_prompt=enabled)
@@ -152,6 +158,27 @@ class TestPromptCaching:
         blocks = [{"type": "text", "text": "already blocks"}]
         _, call = self.create(agent_saying(), system=blocks)
         assert call["system"] is blocks
+
+    def test_block_list_system_passes_through_unchanged_when_caching_on(self):
+        blocks = [{"type": "text", "text": "T", "cache_control": CACHE_BLOCK}]
+        _, call = self.create(agent_saying(), system=blocks)
+        assert call["system"] is blocks
+
+    def test_block_list_system_loses_cache_control_when_caching_off(self):
+        blocks = [
+            {"type": "text", "text": "A", "cache_control": CACHE_BLOCK},
+            {"type": "text", "text": "B"},
+        ]
+        _, call = self.create(agent_saying(), enabled=False, system=blocks)
+        assert call["system"] == [{"type": "text", "text": "A"}, {"type": "text", "text": "B"}]
+
+    def test_stripping_does_not_mutate_the_callers_blocks(self):
+        block = {"type": "text", "text": "A", "cache_control": CACHE_BLOCK}
+        blocks = [block]
+        _, call = self.create(agent_saying(), enabled=False, system=blocks)
+        assert call["system"] is not blocks
+        assert blocks == [{"type": "text", "text": "A", "cache_control": CACHE_BLOCK}]
+        assert block["cache_control"] == CACHE_BLOCK
 
     def test_missing_system_adds_none(self):
         inner = agent_saying()
@@ -197,7 +224,7 @@ class TestPromptCaching:
     def test_run_without_caching_sends_a_string(self):
         agent = agent_saying()
         run = evaluate([make_case()], agent=agent, prompt_caching=False)
-        assert isinstance(agent.calls[0]["system"], str)
+        assert_no_cache_control(agent.calls[0]["system"])
         assert run["prompt_caching"] is False
 
     def test_result_records_and_run_sums_cache_tokens(self):
@@ -714,7 +741,7 @@ class TestCli:
         _, factory = run_cli(
             ["--case", "off-topic-weather", "--no-judge", "--no-cache"], dataset_path, tmp_path
         )
-        assert isinstance(factory.client.calls[0]["system"], str)
+        assert_no_cache_control(factory.client.calls[0]["system"])
         assert "cache=off" in capsys.readouterr().out
         (result_file,) = (tmp_path / "results").glob("*.json")
         assert json.loads(result_file.read_text())["prompt_caching"] is False

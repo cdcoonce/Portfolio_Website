@@ -683,6 +683,49 @@ class TestChatAgentRespond:
             cache_creation_input_tokens=44,
         )
 
+    def test_respond_sends_system_prompt_as_cached_block_list(self):
+        from lambda_function import ChatAgent
+        client = RecordingClient(_full_response())
+        ChatAgent(client=client, system_prompt="SYS TEXT").respond(self._request())
+        (call,) = client.calls
+        assert call["system"] == [
+            {"type": "text", "text": "SYS TEXT", "cache_control": {"type": "ephemeral"}}
+        ]
+
+    def test_respond_cache_control_uses_default_five_minute_ttl(self):
+        from lambda_function import ChatAgent
+        client = RecordingClient(_full_response())
+        ChatAgent(client=client, system_prompt="s").respond(self._request())
+        assert "ttl" not in client.calls[0]["system"][0]["cache_control"]
+
+    def test_respond_without_caching_sends_plain_string(self):
+        from lambda_function import ChatAgent
+        client = RecordingClient(_full_response())
+        agent = ChatAgent(client=client, system_prompt="SYS TEXT", cache_system_prompt=False)
+        agent.respond(self._request())
+        assert client.calls[0]["system"] == "SYS TEXT"
+
+    @pytest.mark.parametrize("cache_system_prompt", [True, False])
+    def test_respond_other_call_arguments_unchanged(self, cache_system_prompt):
+        from lambda_function import ChatAgent
+        client = RecordingClient(_full_response())
+        agent = ChatAgent(client=client, system_prompt="s", model="m-x", max_tokens=77,
+                          cache_system_prompt=cache_system_prompt)
+        agent.respond(self._request())
+        call = client.calls[0]
+        assert set(call) == {"model", "max_tokens", "system", "messages"}
+        assert call["model"] == "m-x"
+        assert call["max_tokens"] == 77
+        assert call["messages"] == [{"role": "user", "content": "hi"}]
+
+    def test_default_agent_caches_the_system_prompt(self, monkeypatch):
+        import lambda_function
+        client = RecordingClient(_full_response())
+        monkeypatch.setattr(lambda_function.anthropic, "Anthropic", lambda: client)
+        monkeypatch.setattr(lambda_function, "build_system_prompt", lambda: "KB PROMPT")
+        lambda_function.create_default_agent().respond(self._request())
+        assert client.calls[0]["system"][0]["cache_control"] == {"type": "ephemeral"}
+
     def test_chat_reply_is_frozen(self):
         import dataclasses
         from lambda_function import ChatAgent
@@ -723,7 +766,8 @@ class TestChatAgentRespond:
         assert client.calls == [{
             "model": "m-1",
             "max_tokens": 77,
-            "system": "sys prompt",
+            "system": [{"type": "text", "text": "sys prompt",
+                        "cache_control": {"type": "ephemeral"}}],
             "messages": request.messages,
         }]
 
@@ -743,6 +787,19 @@ class TestChatAgentRespond:
 
 
 class TestChatLogSuccess:
+    def test_cache_usage_from_response_reaches_log_line_with_caching_on(self, caplog):
+        response = _full_response()
+        response.usage = FakeUsage(
+            input_tokens=5, output_tokens=6,
+            cache_read_input_tokens=18600, cache_creation_input_tokens=123,
+        )
+        client = RecordingClient(response)
+        _run(client, {"message": FINAL_QUESTION}, caplog)
+        assert isinstance(client.calls[0]["system"], list)
+        record = _only_record(caplog)
+        assert record["cache_read_input_tokens"] == 18600
+        assert record["cache_creation_input_tokens"] == 123
+
     def test_success_record_has_every_field(self, caplog):
         _run(RecordingClient(_full_response()), {"message": FINAL_QUESTION}, caplog)
         record = _only_record(caplog)

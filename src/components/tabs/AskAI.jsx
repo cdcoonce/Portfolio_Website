@@ -115,7 +115,7 @@ export default function AskAI() {
           </div>
           <div>
             <div className="askai__name">Charles&rsquo;s AI assistant</div>
-            <div className="askai__sub">Trained on my projects, skills &amp; experience</div>
+            <div className="askai__sub">Grounded in my projects, skills &amp; experience</div>
           </div>
           <span className="askai__status">
             <span className="askai__status-dot" aria-hidden="true" />
@@ -185,6 +185,10 @@ export default function AskAI() {
           </div>
           <p className="askai__hint" data-testid="askai-hint">
             {notice || 'Press Enter to send · answers from my live assistant.'}
+          </p>
+          <p className="askai__privacy" data-testid="askai-privacy">
+            Questions are logged to improve this assistant. Please don&apos;t include personal
+            information.
           </p>
         </div>
       </div>

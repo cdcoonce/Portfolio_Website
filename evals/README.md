@@ -52,12 +52,14 @@ With `--no-judge`, rubrics are ignored and rubric-only cases are `skipped`
 
 ## Prompt caching
 
-Every agent call sends the same large system prompt, so the runner marks it for
-Anthropic prompt caching (a `cache_control: ephemeral` text block) inside the
-recording wrapper. This is eval-only; the production Lambda is unchanged. The
-first call of a run writes the cache and later calls within about five minutes
-read it at a fraction of the input price. The judge call is not cached. Pass
-`--no-cache` to send the plain string instead.
+Every agent call sends the same large system prompt. Production now caches it:
+the Lambda sends the prompt as one text block marked `cache_control: ephemeral`
+(default five-minute TTL), and the runner passes that block list through
+unchanged. The first call writes the cache and later calls within about five
+minutes read it at a fraction of the input price. The judge call is not cached.
+Pass `--no-cache` to run without caching: the wrapper strips `cache_control` from
+the system blocks it forwards (or sends a plain string as-is), so the run
+measures the uncached baseline.
 
 With caching on, the API's `input_tokens` excludes cached tokens, so the summary
 prints them separately (`agent in=… cache_read=… cache_write=… out=…`). The result

@@ -143,3 +143,87 @@ def test_rate_limit_locks_input(browser, base_url):
         assert "Rate limit reached" in pg.locator('[data-testid="askai-hint"]').inner_text()
     finally:
         pg.close()
+
+
+PRIVACY_TEXT = "Questions are logged to improve this assistant. Please don't include personal information."
+
+
+def test_privacy_notice_visible_with_exact_text(browser, base_url):
+    pg = _open_askai(browser, base_url)
+    try:
+        notice = pg.locator('[data-testid="askai-privacy"]')
+        assert notice.is_visible()
+        assert notice.inner_text().strip() == PRIVACY_TEXT
+        # Plain text: not an alert or live region.
+        assert notice.get_attribute("role") is None
+        assert notice.get_attribute("aria-live") is None
+    finally:
+        pg.close()
+
+
+def test_privacy_notice_fits_at_mobile_width(browser, base_url):
+    pg = browser.new_page(viewport={"width": 375, "height": 812})
+    pg.route("**/*.on.aws/**", _reply_ok)
+    pg.add_init_script("window.localStorage.clear();")
+    pg.goto(base_url)
+    wait_hydrated(pg)
+    switch_tab(pg, "ai")
+    try:
+        notice = pg.locator('[data-testid="askai-privacy"]')
+        assert notice.is_visible()
+        box = notice.bounding_box()
+        panel = pg.locator(".askai__panel").bounding_box()
+        assert box is not None and panel is not None
+        assert box["x"] >= panel["x"] - 0.5
+        assert box["x"] + box["width"] <= panel["x"] + panel["width"] + 0.5
+        assert pg.evaluate(
+            "() => document.documentElement.scrollWidth <= document.documentElement.clientWidth"
+        )
+        # The input stays on screen horizontally alongside the notice.
+        inp = pg.locator('[data-testid="askai-input"]').bounding_box()
+        assert inp is not None and inp["x"] >= 0 and inp["x"] + inp["width"] <= 375
+    finally:
+        pg.close()
+
+
+def test_header_sublabel_says_grounded_not_trained(browser, base_url):
+    pg = _open_askai(browser, base_url)
+    try:
+        sub = pg.locator(".askai__sub")
+        assert sub.inner_text().strip() == "Grounded in my projects, skills & experience"
+        assert "Trained" not in pg.locator('[data-testid="askai"]').inner_text()
+    finally:
+        pg.close()
+
+
+def test_panel_stays_inside_card_at_mobile_width_with_wide_font(browser, base_url):
+    """The card's grid track must not grow past the card (clipped content).
+
+    A wide font stands in for platforms whose fallback fonts are wider, so
+    the check does not depend on the machine's installed fonts.
+    """
+    pg = browser.new_page(viewport={"width": 375, "height": 812})
+    pg.route("**/*.on.aws/**", _reply_ok)
+    pg.add_init_script("window.localStorage.clear();")
+    pg.goto(base_url)
+    wait_hydrated(pg)
+    switch_tab(pg, "ai")
+    try:
+        pg.add_style_tag(content="* { font-family: 'Courier New', monospace !important; }")
+        pg.wait_for_timeout(300)
+        card = pg.locator(".askai").bounding_box()
+        assert card is not None
+        card_right = card["x"] + card["width"]
+        for selector in (
+            ".askai__sidebar",
+            ".askai__panel",
+            ".askai__input-row",
+            '[data-testid="askai-input"]',
+            '[data-testid="askai-send"]',
+            '[data-testid="askai-privacy"]',
+        ):
+            box = pg.locator(selector).first.bounding_box()
+            assert box is not None, selector
+            assert box["x"] + box["width"] <= card_right + 0.5, (selector, box, card)
+    finally:
+        pg.close()
