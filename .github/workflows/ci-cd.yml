@@ -148,6 +148,14 @@ jobs:
       - name: Install Python test deps
         run: uv sync --frozen
 
+      # Everything WITHOUT a browser marker: the Lambda handler suite, the eval
+      # harness tests, and any other plain unit test. Selected by exclusion so
+      # an unmarked test runs by default; until this step existed, an unmarked
+      # test never ran in CI at all. Runs before the browser install because it
+      # takes seconds and needs neither a browser nor an API key.
+      - name: Run unit tests (Lambda, evals, unmarked)
+        run: uv run pytest -m "not (e2e or validation or a11y or slow or ci)" -p no:cacheprovider
+
       - name: Install Playwright browser
         run: uv run playwright install --with-deps chromium
 
@@ -156,7 +164,7 @@ jobs:
       # (external link checks + visual snapshots) for deterministic CI runs.
       # `ci` rides along here rather than in `check`: it needs no browser, but
       # this job already has uv + deps installed, so it costs nothing extra.
-      # It must be selected explicitly — an unmarked test would never run.
+      # Unmarked tests are covered by the unit-test step above.
       - name: Run E2E suite against built dist
         env:
           E2E_SKIP_BUILD: '1'
