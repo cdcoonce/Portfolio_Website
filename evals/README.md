@@ -121,7 +121,7 @@ or need an exact count. Input from the model is validated; a bad call gets an
 `is_error` tool result, never an exception. A request makes at most 3 model calls
 (`MAX_TOOL_ROUNDS = 2` tool rounds, then an answer call with `tool_choice: none`; the
 tool definitions stay in the request so the cached prefix is unchanged).
-Production keeps tools off unless the Lambda env var `CHAT_TOOLS_ENABLED` is `1` or `true`.
+Production offers the tool unless the Lambda env var `CHAT_TOOLS_ENABLED` is `0`, `false`, `off` or `no`.
 
 Each trial adds `tool_calls` (name, validated input, `is_error`; no results),
 `call_latencies` (per model call) and `turn_latency_seconds` (the whole agent turn).

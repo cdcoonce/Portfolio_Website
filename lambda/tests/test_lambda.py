@@ -2515,19 +2515,19 @@ class TestChatAgentToolLoop:
 
 
 class TestToolsEnabledFromEnv:
-    @pytest.mark.parametrize("value", ["1", "true", "TRUE", " True "])
-    def test_enabling_values(self, value):
-        from lambda_function import tools_enabled_from_env
-        assert tools_enabled_from_env({"CHAT_TOOLS_ENABLED": value}) is True
-
-    @pytest.mark.parametrize("value", ["", "0", "false", "yes", "on", "2"])
-    def test_everything_else_is_off(self, value):
+    @pytest.mark.parametrize("value", ["0", "false", "FALSE", " False ", "off", "no"])
+    def test_disabling_values(self, value):
         from lambda_function import tools_enabled_from_env
         assert tools_enabled_from_env({"CHAT_TOOLS_ENABLED": value}) is False
 
-    def test_unset_is_off(self):
+    @pytest.mark.parametrize("value", ["", "1", "true", "yes", "on", "2"])
+    def test_everything_else_is_on(self, value):
         from lambda_function import tools_enabled_from_env
-        assert tools_enabled_from_env({}) is False
+        assert tools_enabled_from_env({"CHAT_TOOLS_ENABLED": value}) is True
+
+    def test_unset_is_on(self):
+        from lambda_function import tools_enabled_from_env
+        assert tools_enabled_from_env({}) is True
 
     def _default_call(self, monkeypatch, env_value):
         import lambda_function
@@ -2541,11 +2541,11 @@ class TestToolsEnabledFromEnv:
         lambda_function.create_default_agent().respond(_req())
         return client.calls[0]
 
-    def test_production_default_agent_has_tools_off(self, monkeypatch):
-        assert "tools" not in self._default_call(monkeypatch, None)
+    def test_production_default_agent_has_tools_on(self, monkeypatch):
+        assert "tools" in self._default_call(monkeypatch, None)
 
-    def test_the_switch_turns_the_default_agent_tools_on(self, monkeypatch):
-        assert "tools" in self._default_call(monkeypatch, "1")
+    def test_the_switch_turns_the_default_agent_tools_off(self, monkeypatch):
+        assert "tools" not in self._default_call(monkeypatch, "0")
 
 
 class TestChatLogToolFields:

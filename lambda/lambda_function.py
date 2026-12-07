@@ -742,9 +742,13 @@ def execute_query_projects(
 
 
 def tools_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
-    """Whether ``CHAT_TOOLS_ENABLED`` is ``1`` or ``true`` (case-insensitive)."""
+    """Whether the project-query tool is offered. On unless switched off.
+
+    ``CHAT_TOOLS_ENABLED`` set to ``0``, ``false``, ``off`` or ``no``
+    (case-insensitive) turns it off; unset or anything else leaves it on.
+    """
     source = os.environ if env is None else env
-    return str(source.get(TOOLS_ENV_VAR, "")).strip().lower() in ("1", "true")
+    return str(source.get(TOOLS_ENV_VAR, "")).strip().lower() not in ("0", "false", "off", "no")
 
 
 class ChatRequest:
