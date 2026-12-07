@@ -271,15 +271,17 @@ class TestProductionPath:
         ]
 
     def test_history_is_truncated_by_chat_request(self):
-        # ChatRequest keeps only the last 10 messages; an 11-message history
-        # reaching the client proves the runner bypassed production validation.
+        # ChatRequest keeps only the last 10 messages, then drops a leading
+        # assistant turn (9 here); an 11-message history reaching the client
+        # proves the runner bypassed production validation.
         messages = tuple(
             {"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"}
             for i in range(11)
         )
         agent = agent_saying()
         evaluate([make_case(messages=messages)], agent=agent)
-        assert len(agent.calls[0]["messages"]) == 10
+        assert len(agent.calls[0]["messages"]) == 9
+        assert agent.calls[0]["messages"][0] == {"role": "user", "content": "m2"}
         assert agent.calls[0]["messages"][-1]["content"] == "m10"
 
 

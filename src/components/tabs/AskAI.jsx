@@ -2,12 +2,16 @@ import { useEffect, useRef, useState } from 'react';
 import Button from '../Button.jsx';
 import { presetGroups } from '../../data/portfolio.js';
 import {
+  RateLimitError,
   getRemainingRequests,
   isRateLimited,
   recordRequest,
   renderAssistantMarkdown,
   sendMessage,
 } from '../../lib/chat.js';
+
+const GENERIC_ERROR = 'Sorry, something went wrong. Please try again.';
+const BUSY_ERROR = "I'm getting a lot of questions right now. Please try again in a few minutes.";
 
 const GREETING = {
   role: 'assistant',
@@ -65,11 +69,9 @@ export default function AskAI() {
       recordRequest();
       const reply = await sendMessage(history);
       setMessages((m) => [...m, { role: 'assistant', content: reply }]);
-    } catch {
-      setMessages((m) => [
-        ...m,
-        { role: 'assistant', content: 'Sorry, something went wrong. Please try again.' },
-      ]);
+    } catch (error) {
+      const content = error instanceof RateLimitError ? BUSY_ERROR : GENERIC_ERROR;
+      setMessages((m) => [...m, { role: 'assistant', content }]);
     } finally {
       busyRef.current = false;
       setTyping(false);
