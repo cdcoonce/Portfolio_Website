@@ -23,6 +23,7 @@ from evals.runner import (
     CONTROLS,
     DEFAULT_ARM,
     DEFAULT_TOP_K,
+    RAG_ARMS,
     format_summary,
     load_lambda_function,
     overall_pass_rate,
@@ -56,7 +57,8 @@ def _build_parser() -> argparse.ArgumentParser:
         default=DEFAULT_ARM,
         help="stuffing: whole knowledge base in the prompt (default, production); "
         "rag: stable prefix plus the top-k retrieved projects; "
-        "rag-index: as rag, keeping the Technology Index in the prefix",
+        "rag-index: as rag, keeping the Technology Index in the prefix; "
+        "tools: the stuffing prompt plus the query_projects tool",
     )
     parser.add_argument(
         "--top-k",
@@ -142,7 +144,7 @@ def main(
             file=sys.stderr,
         )
         return 2
-    if args.retrieval_report and args.arm == DEFAULT_ARM:
+    if args.retrieval_report and args.arm not in RAG_ARMS:
         print("error: --retrieval-report needs --arm rag or --arm rag-index", file=sys.stderr)
         return 2
 
@@ -164,7 +166,7 @@ def main(
         print(f"{len(cases)} cases")
         for category, count in count_by_category(cases).items():
             print(f"  {category}: {count}")
-        if args.arm != DEFAULT_ARM:
+        if args.arm in RAG_ARMS:
             _print_retrieval(cases, args.top_k, report=args.retrieval_report)
         return 0
 

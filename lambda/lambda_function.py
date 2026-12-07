@@ -8,10 +8,11 @@ import ipaddress
 import json
 import logging
 import math
+import os
 import re
 import time
 from collections import OrderedDict, deque
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -31,6 +32,10 @@ RATE_LIMIT_WINDOW_SECONDS = 3600
 LOGGED_QUESTION_LENGTH = 1000
 # Default 5-minute TTL (no "ttl" key); the 1-hour option doubles the write cost.
 SYSTEM_CACHE_CONTROL = {"type": "ephemeral"}
+# A tool-enabled request may take up to MAX_TOOL_ROUNDS tool-use rounds; the call
+# after them is the answer call (MAX_TOOL_ROUNDS + 1 model calls at most).
+MAX_TOOL_ROUNDS = 2
+TOOLS_ENV_VAR = "CHAT_TOOLS_ENABLED"
 
 
 # --- Error hierarchy with HTTP status semantics ---
@@ -152,6 +157,11 @@ def _tool_pattern(tool: str) -> re.Pattern[str]:
     )
 
 
+def _names_tool(project: dict, pattern: re.Pattern[str]) -> bool:
+    """Whether any ``technologies`` entry of ``project`` names the tool."""
+    return any(pattern.search(e) for e in project.get("technologies", []))
+
+
 def build_technology_index(
     projects: list[dict], tool_names: list[str]
 ) -> dict[str, list[str]]:
@@ -177,11 +187,7 @@ def build_technology_index(
     index: dict[str, list[str]] = {}
     for tool in tool_names:
         pattern = _tool_pattern(tool)
-        titles = [
-            p["title"]
-            for p in projects
-            if any(pattern.search(e) for e in p.get("technologies", []))
-        ]
+        titles = [p["title"] for p in projects if _names_tool(p, pattern)]
         titles = list(dict.fromkeys(titles))
         if titles:
             index[tool] = titles
@@ -434,6 +440,311 @@ def build_system_prompt(kb: dict | None = None) -> str:
         "conflict with these.\n"
         "- Be friendly and professional.\n"
     )
+
+
+# --- Deterministic project query (model tool) ---------------------------------
+
+QUERY_PROJECTS_TOOL_NAME = "query_projects"
+QUERY_SORTS: tuple[str, ...] = ("date_desc", "date_asc", "title")
+QUERY_PROJECTS_DESCRIPTION = (
+    "Filter and sort the project catalogue exactly, in code. Use it when a question "
+    "combines two or more conditions (for example a type and a year, or a tool and a "
+    "type), needs sorting such as oldest, newest or most recent, or needs an exact "
+    "count. For a single lookup by one tool, date, type, featured flag or status, the "
+    "Technology Index and Project Index in the system prompt are enough: do not call "
+    "this tool for those. Every argument is optional and the ones you give combine "
+    "with AND. Each project in the result has title, date, type, status, featured and "
+    "url. count is the number of matches before limit is applied; returned is how "
+    "many projects are listed. If the result has unknown_tool, valid_types or "
+    "valid_statuses, the value you passed matched nothing: correct it or answer from "
+    "the prompt."
+)
+_MAX_TOOL_ARG_CHARS = 80
+_MAX_TYPE_ARG_CHARS = 200
+_MAX_LOGGED_TOOL_NAME = 64
+
+
+def _fold(value: Any) -> str:
+    return str(value or "").strip().casefold()
+
+
+def _distinct_values(projects: list[dict], field: str) -> list[str]:
+    """The non-empty values of ``field`` in first-appearance order."""
+    return list(dict.fromkeys(str(p[field]) for p in projects if p.get(field)))
+
+
+def _query_sort_key(sort: str):
+    def key(entry: tuple[dict, tuple[int, int] | None]):
+        project, month = entry
+        title = str(project.get("title", ""))
+        order = (title.casefold(), title)
+        if sort == "title":
+            return (0, 0, order)
+        if month is None:
+            return (1, 0, order)
+        value = month[0] * 12 + month[1]
+        return (0, -value if sort == "date_desc" else value, order)
+
+    return key
+
+
+def query_projects(
+    projects: list[dict],
+    *,
+    tool: str | None = None,
+    project_type: str | None = None,
+    status: str | None = None,
+    featured: bool | None = None,
+    year: int | None = None,
+    month: int | None = None,
+    sort: str = "date_desc",
+    limit: int | None = None,
+    tool_names: list[str] | None = None,
+) -> dict[str, Any]:
+    """Filter and sort projects exactly; the deterministic half of the query tool.
+
+    Filters combine with AND. ``tool`` matches like the Technology Index (whole
+    token in a ``technologies`` entry). ``year`` and ``month`` read the same
+    date the Project Index uses, so a project without a usable date matches
+    neither. Projects without a date sort last in both date orders; ties on
+    date are ordered by title.
+
+    Parameters
+    ----------
+    projects : list[dict]
+        Project dicts as in the knowledge base.
+    tool : str | None
+        Tool name, case-insensitive. With ``tool_names`` given, a name outside
+        that vocabulary yields ``unknown_tool`` and no projects.
+    project_type, status : str | None
+        Exact, case-insensitive match on the label.
+    featured : bool | None
+        True, False, or None for no filter.
+    year, month : int | None
+        Calendar year, and month 1-12.
+    sort : str
+        One of ``QUERY_SORTS``.
+    limit : int | None
+        Positive maximum number of projects to list.
+    tool_names : list[str] | None
+        The tool vocabulary (``build_tool_vocabulary``); None skips the check.
+
+    Returns
+    -------
+    dict
+        ``count`` (matches before ``limit``), ``returned``, ``projects``, plus
+        ``unknown_tool``, ``valid_types`` or ``valid_statuses`` when the value
+        supplied matched nothing known.
+
+    Raises
+    ------
+    ValueError
+        If ``sort`` or ``limit`` is invalid.
+    """
+    if sort not in QUERY_SORTS:
+        raise ValueError(f"sort must be one of {list(QUERY_SORTS)}")
+    if limit is not None and (not isinstance(limit, int) or limit < 1):
+        raise ValueError("limit must be a positive integer")
+
+    extras: dict[str, Any] = {}
+    pattern: re.Pattern[str] | None = None
+    unknown_tool = False
+    if tool is not None:
+        wanted = tool.strip()
+        if tool_names is None:
+            canonical: str | None = wanted
+        else:
+            canonical = next((n for n in tool_names if n.casefold() == wanted.casefold()), None)
+        if canonical is None:
+            unknown_tool = True
+            extras["unknown_tool"] = tool
+        else:
+            pattern = _tool_pattern(canonical)
+    if project_type is not None and _fold(project_type) not in {
+        _fold(v) for v in _distinct_values(projects, "type")
+    }:
+        extras["valid_types"] = _distinct_values(projects, "type")
+    if status is not None and _fold(status) not in {
+        _fold(v) for v in _distinct_values(projects, "status")
+    }:
+        extras["valid_statuses"] = _distinct_values(projects, "status")
+
+    matched: list[tuple[dict, tuple[int, int] | None]] = []
+    for project in [] if unknown_tool else projects:
+        when = _project_month(project)
+        if pattern is not None and not _names_tool(project, pattern):
+            continue
+        if project_type is not None and _fold(project.get("type")) != _fold(project_type):
+            continue
+        if status is not None and _fold(project.get("status")) != _fold(status):
+            continue
+        if featured is not None and bool(project.get("featured")) != featured:
+            continue
+        if year is not None and (when is None or when[0] != year):
+            continue
+        if month is not None and (when is None or when[1] != month):
+            continue
+        matched.append((project, when))
+
+    matched.sort(key=_query_sort_key(sort))
+    listed = matched if limit is None else matched[:limit]
+    return {
+        "count": len(matched),
+        "returned": len(listed),
+        "projects": [
+            {
+                "title": p.get("title", ""),
+                "date": p.get("date", ""),
+                "type": p.get("type", ""),
+                "status": p.get("status", ""),
+                "featured": bool(p.get("featured")),
+                "url": p.get("url", ""),
+            }
+            for p, _ in listed
+        ],
+        **extras,
+    }
+
+
+def build_query_projects_tool(projects: list[dict]) -> dict[str, Any]:
+    """The Anthropic tool definition for ``query_projects``.
+
+    The ``project_type`` and ``status`` enums list the values present in
+    ``projects``, in first-appearance order, so the definition is stable
+    across requests (it sits before the cached system block).
+    """
+    return {
+        "name": QUERY_PROJECTS_TOOL_NAME,
+        "description": QUERY_PROJECTS_DESCRIPTION,
+        "input_schema": {
+            "type": "object",
+            "additionalProperties": False,
+            "properties": {
+                "tool": {
+                    "type": "string",
+                    "description": "A technology name as the Technology Index lists it, "
+                    "for example Pandas.",
+                },
+                "project_type": {
+                    "type": "string",
+                    "enum": _distinct_values(projects, "type"),
+                    "description": "Project type label, exact.",
+                },
+                "status": {
+                    "type": "string",
+                    "enum": _distinct_values(projects, "status"),
+                    "description": "Project status label, exact.",
+                },
+                "featured": {
+                    "type": "boolean",
+                    "description": "true for featured projects only, false for the others.",
+                },
+                "year": {"type": "integer", "description": "Calendar year, for example 2025."},
+                "month": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "maximum": 12,
+                    "description": "Calendar month, 1 to 12.",
+                },
+                "sort": {
+                    "type": "string",
+                    "enum": list(QUERY_SORTS),
+                    "description": "date_desc (default) is newest first, date_asc oldest "
+                    "first, title alphabetical.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "Maximum number of projects to list.",
+                },
+            },
+        },
+    }
+
+
+@dataclass(frozen=True)
+class QueryToolOutcome:
+    """Result of running the query tool on untrusted model input.
+
+    Parameters
+    ----------
+    content : str
+        Text for the ``tool_result`` block: JSON on success, a short fixed
+        message on error.
+    is_error : bool
+        Whether ``content`` is an error message.
+    validated : dict | None
+        The validated arguments, or None when the input was rejected.
+    """
+
+    content: str
+    is_error: bool
+    validated: dict[str, Any] | None
+
+
+class _ToolInputError(Exception):
+    """Rejected tool input; the message is fixed text, safe to show the model."""
+
+
+def _is_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _text_arg(limit: int):
+    return lambda v: isinstance(v, str) and 0 < len(v.strip()) and len(v) <= limit
+
+
+_QUERY_ARGS: dict[str, tuple[Callable[[Any], bool], str]] = {
+    "tool": (_text_arg(_MAX_TOOL_ARG_CHARS), "a short non-empty string"),
+    "project_type": (_text_arg(_MAX_TYPE_ARG_CHARS), "a non-empty string"),
+    "status": (_text_arg(_MAX_TYPE_ARG_CHARS), "a non-empty string"),
+    "featured": (lambda v: isinstance(v, bool), "true or false"),
+    "year": (lambda v: _is_int(v) and 1900 <= v <= 2100, "an integer year"),
+    "month": (lambda v: _is_int(v) and 1 <= v <= 12, "an integer from 1 to 12"),
+    "sort": (lambda v: isinstance(v, str) and v in QUERY_SORTS, "a listed sort name"),
+    "limit": (lambda v: _is_int(v) and v >= 1, "a positive integer"),
+}
+
+
+def _validate_query_input(raw: Any) -> dict[str, Any]:
+    """Return ``raw`` if it is a valid ``query_projects`` input, else raise.
+
+    Error text is fixed; only an offending key's name is echoed, and only when
+    it is a short identifier.
+    """
+    if not isinstance(raw, dict):
+        raise _ToolInputError("Input must be a JSON object.")
+    for key in raw:
+        if key not in _QUERY_ARGS:
+            shown = key[:40] if isinstance(key, str) and key.isidentifier() else "(invalid name)"
+            raise _ToolInputError(f"Unknown argument: {shown}.")
+    for key, value in raw.items():
+        check, expected = _QUERY_ARGS[key]
+        if not check(value):
+            raise _ToolInputError(f"Invalid value for {key}: expected {expected}.")
+    return dict(raw)
+
+
+def execute_query_projects(
+    projects: list[dict], tool_names: list[str], raw_input: Any
+) -> QueryToolOutcome:
+    """Validate untrusted ``raw_input`` and run ``query_projects``; never raises."""
+    try:
+        validated = _validate_query_input(raw_input)
+    except _ToolInputError as exc:
+        return QueryToolOutcome(str(exc), True, None)
+    try:
+        result = query_projects(projects, tool_names=tool_names, **validated)
+        content = json.dumps(result, ensure_ascii=False, separators=(",", ":"))
+    except Exception:  # noqa: BLE001 - the model gets a fixed message, never a traceback
+        return QueryToolOutcome("The query failed.", True, None)
+    return QueryToolOutcome(content, False, validated)
+
+
+def tools_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
+    """Whether ``CHAT_TOOLS_ENABLED`` is ``1`` or ``true`` (case-insensitive)."""
+    source = os.environ if env is None else env
+    return str(source.get(TOOLS_ENV_VAR, "")).strip().lower() in ("1", "true")
 
 
 class ChatRequest:
@@ -727,6 +1038,15 @@ class ChatReply:
         Billed token counts.
     cache_read_input_tokens, cache_creation_input_tokens : int
         Prompt-cache token counts.
+    model_calls : int
+        Model calls made for the request; the token counts are summed over them
+        and ``stop_reason`` and ``model`` are the last call's.
+    tool_calls : tuple[dict, ...]
+        One ``{"name", "input", "is_error"}`` entry per tool call the model
+        made (``input`` is the validated input, None when it was rejected);
+        results are never kept.
+    tools_enabled : bool
+        Whether the agent offered tools (the log carries call counts only then).
     """
 
     text: str
@@ -736,6 +1056,37 @@ class ChatReply:
     output_tokens: int
     cache_read_input_tokens: int
     cache_creation_input_tokens: int
+    model_calls: int = 1
+    tool_calls: tuple[dict[str, Any], ...] = ()
+    tools_enabled: bool = False
+
+
+_USAGE_FIELDS = (
+    "input_tokens",
+    "output_tokens",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+)
+
+
+def _assistant_blocks(blocks: list[Any]) -> list[dict[str, Any]]:
+    """Request-shaped copies of a response's text and tool-use blocks."""
+    out: list[dict[str, Any]] = []
+    for block in blocks:
+        kind = getattr(block, "type", None)
+        if kind == "text" and getattr(block, "text", ""):
+            out.append({"type": "text", "text": block.text})
+        elif kind == "tool_use":
+            raw = getattr(block, "input", None)
+            out.append(
+                {
+                    "type": "tool_use",
+                    "id": block.id,
+                    "name": block.name,
+                    "input": dict(raw) if isinstance(raw, dict) else {},
+                }
+            )
+    return out
 
 
 def _usage_count(usage: Any, name: str) -> int:
@@ -760,6 +1111,13 @@ class ChatAgent:
     cache_system_prompt : bool
         When True (default), the system prompt is sent as one text block
         marked for Anthropic prompt caching; when False, as a plain string.
+    tools_enabled : bool
+        When False (default) requests are exactly as they were before tools
+        existed. When True the ``query_projects`` tool is offered and its calls
+        are run here (see :meth:`respond`).
+    knowledge_base : dict | None
+        Source of the tool's projects and tool vocabulary; None loads the
+        bundled knowledge base. Unused unless ``tools_enabled``.
     """
 
     def __init__(
@@ -770,12 +1128,23 @@ class ChatAgent:
         model: str = MODEL_ID,
         max_tokens: int = MAX_TOKENS,
         cache_system_prompt: bool = True,
+        tools_enabled: bool = False,
+        knowledge_base: dict | None = None,
     ) -> None:
         self._client = client
         self._system_prompt = system_prompt
         self._model = model
         self._max_tokens = max_tokens
         self._cache_system_prompt = cache_system_prompt
+        self._tools_enabled = tools_enabled
+        self._projects: list[dict] = []
+        self._tool_names: list[str] = []
+        self._tools: list[dict[str, Any]] = []
+        if tools_enabled:
+            kb = knowledge_base if knowledge_base is not None else load_knowledge_base()
+            self._projects = kb["projects"]
+            self._tool_names = build_tool_vocabulary(kb)
+            self._tools = [build_query_projects_tool(self._projects)]
 
     def _system_argument(self) -> str | list[dict[str, Any]]:
         """Return the ``system`` argument: a cached block list or a plain string."""
@@ -803,6 +1172,13 @@ class ChatAgent:
             Assistant text plus model, stop reason, and token usage. Usage
             fields missing or None on the response count as 0.
 
+        With tools enabled the model may call ``query_projects``: each tool-use
+        response is answered with ``tool_result`` blocks and the request is sent
+        again, for at most ``MAX_TOOL_ROUNDS`` rounds. The call after the last
+        round keeps the tool definitions (the history contains tool blocks, and
+        the cached prefix stays identical) but sets ``tool_choice`` to none, so
+        the model must answer in text.
+
         Raises
         ------
         ApiError
@@ -810,6 +1186,8 @@ class ChatAgent:
         EmptyResponseError
             If the API returns no text content.
         """
+        if self._tools_enabled:
+            return self._respond_with_tools(request)
         try:
             response = self._client.messages.create(
                 model=self._model,
@@ -840,6 +1218,84 @@ class ChatAgent:
 
         raise EmptyResponseError("API returned no text content")
 
+    def _respond_with_tools(self, request: ChatRequest) -> "ChatReply":
+        """The tool-use loop behind :meth:`respond` when tools are enabled."""
+        messages: list[dict[str, Any]] = list(request.messages)
+        totals = dict.fromkeys(_USAGE_FIELDS, 0)
+        tool_calls: list[dict[str, Any]] = []
+        for call_number in range(MAX_TOOL_ROUNDS + 1):
+            final_call = call_number == MAX_TOOL_ROUNDS
+            arguments: dict[str, Any] = {
+                "model": self._model,
+                "max_tokens": self._max_tokens,
+                "system": self._system_argument(),
+                "messages": list(messages),
+                "tools": self._tools,
+            }
+            if final_call:
+                arguments["tool_choice"] = {"type": "none"}
+            try:
+                response = self._client.messages.create(**arguments)
+            except anthropic.APIError as exc:
+                raise ApiError(str(exc)) from exc
+            usage = getattr(response, "usage", None)
+            for name in _USAGE_FIELDS:
+                totals[name] += _usage_count(usage, name)
+
+            blocks = list(response.content)
+            tool_uses = [b for b in blocks if getattr(b, "type", None) == "tool_use"]
+            if (
+                not final_call
+                and tool_uses
+                and getattr(response, "stop_reason", None) == "tool_use"
+            ):
+                messages.append({"role": "assistant", "content": _assistant_blocks(blocks)})
+                results = [self._run_tool(block, tool_calls) for block in tool_uses]
+                messages.append({"role": "user", "content": results})
+                continue
+
+            for block in blocks:
+                if getattr(block, "type", None) == "text":
+                    return ChatReply(
+                        text=block.text,
+                        model=getattr(response, "model", None) or self._model,
+                        stop_reason=getattr(response, "stop_reason", None),
+                        input_tokens=totals["input_tokens"],
+                        output_tokens=totals["output_tokens"],
+                        cache_read_input_tokens=totals["cache_read_input_tokens"],
+                        cache_creation_input_tokens=totals["cache_creation_input_tokens"],
+                        model_calls=call_number + 1,
+                        tool_calls=tuple(tool_calls),
+                        tools_enabled=True,
+                    )
+            break
+        raise EmptyResponseError("API returned no text content")
+
+    def _run_tool(self, block: Any, tool_calls: list[dict[str, Any]]) -> dict[str, Any]:
+        """Run one tool-use block; return its ``tool_result`` and log the call."""
+        name = str(getattr(block, "name", ""))
+        if name == QUERY_PROJECTS_TOOL_NAME:
+            outcome = execute_query_projects(
+                self._projects, self._tool_names, getattr(block, "input", None)
+            )
+        else:
+            outcome = QueryToolOutcome("Unknown tool.", True, None)
+        tool_calls.append(
+            {
+                "name": name[:_MAX_LOGGED_TOOL_NAME],
+                "input": outcome.validated,
+                "is_error": outcome.is_error,
+            }
+        )
+        result: dict[str, Any] = {
+            "type": "tool_result",
+            "tool_use_id": block.id,
+            "content": outcome.content,
+        }
+        if outcome.is_error:
+            result["is_error"] = True
+        return result
+
     def reply(self, request: ChatRequest) -> str:
         """Send messages to Claude, return assistant text.
 
@@ -868,6 +1324,7 @@ def create_default_agent() -> ChatAgent:
     return ChatAgent(
         client=anthropic.Anthropic(),
         system_prompt=build_system_prompt(),
+        tools_enabled=tools_enabled_from_env(),
     )
 
 
@@ -972,6 +1429,8 @@ def build_chat_log(
             cache_creation_input_tokens=reply.cache_creation_input_tokens,
             answer_chars=len(reply.text),
         )
+        if reply.tools_enabled:
+            record.update(model_calls=reply.model_calls, tool_calls=len(reply.tool_calls))
     if error is not None:
         record["error_type"] = type(error).__name__
         if isinstance(error, RequestError):

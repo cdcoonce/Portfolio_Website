@@ -1073,3 +1073,209 @@ class TestRagCli:
     def test_retrieval_report_needs_a_rag_arm(self, dataset_path, tmp_path, capsys):
         code, _ = run_cli(["--dry-run", "--retrieval-report"], dataset_path, tmp_path)
         assert code == 2 and "--arm" in capsys.readouterr().err
+
+
+# --- tools arm ---------------------------------------------------------------
+
+
+def tool_use_response(*calls, text=None, **usage):
+    blocks = [SimpleNamespace(type="text", text=text)] if text else []
+    blocks += [
+        SimpleNamespace(type="tool_use", id=i, name=n, input=inp) for i, n, inp in calls
+    ]
+    fields = dict(input_tokens=100, output_tokens=20)
+    fields.update(usage)
+    return SimpleNamespace(
+        content=blocks, stop_reason="tool_use", usage=SimpleNamespace(**fields)
+    )
+
+
+def scripted(*responses) -> FakeClient:
+    queue = list(responses)
+    return FakeClient(lambda kwargs: queue.pop(0))
+
+
+def tools_run(*responses, case=None, **kwargs):
+    agent = scripted(*responses)
+    return agent, evaluate([case or make_case()], agent=agent, arm="tools", **kwargs)
+
+
+class TestRecordingClientMultiCall:
+    def test_every_call_of_a_turn_is_recorded_and_each_gets_the_caching_rewrite(self):
+        client = scripted(tool_use_response(("a", "query_projects", {})), response("done"))
+        recorder = RecordingClient(client)
+        for _ in range(2):
+            recorder.messages.create(model="m", max_tokens=1, system="SYS", messages=[],
+                                     tools=[{"name": "query_projects"}])
+        assert len(recorder.calls) == 2
+        assert [r.stop_reason for r in recorder.calls] == ["tool_use", "end_turn"]
+        for call in client.calls:
+            assert call["system"] == [
+                {"type": "text", "text": "SYS", "cache_control": CACHE_BLOCK}]
+            assert call["tools"] == [{"name": "query_projects"}]
+
+    def test_caching_off_strips_cache_control_on_every_call_of_a_turn(self):
+        client = scripted(tool_use_response(("a", "query_projects", {})), response("done"))
+        recorder = RecordingClient(client, cache_system_prompt=False)
+        block = [{"type": "text", "text": "SYS", "cache_control": CACHE_BLOCK}]
+        for _ in range(2):
+            recorder.messages.create(model="m", max_tokens=1, system=block, messages=[])
+        assert all("cache_control" not in json.dumps(c["system"]) for c in client.calls)
+
+
+class TestToolsArm:
+    def test_arm_is_listed_and_recorded(self):
+        _, run = tools_run(response("He works at Clearway."))
+        assert run["arm"] == "tools" and run["top_k"] is None
+        result = only(run)
+        assert (result["arm"], result["top_k"], result["retrieved_doc_ids"]) == ("tools", None, [])
+
+    def test_request_offers_the_tool_and_uses_the_stuffing_prompt(self):
+        stuffing = agent_saying()
+        evaluate([make_case()], agent=stuffing)
+        tools_agent, _ = tools_run(response("He works at Clearway."))
+        call = tools_agent.calls[0]
+        assert [t["name"] for t in call["tools"]] == ["query_projects"]
+        assert system_text(call) == system_text(stuffing.calls[0])
+        assert call["system"][0]["cache_control"] == CACHE_BLOCK
+
+    def test_other_arms_send_no_tools(self):
+        agent = agent_saying()
+        evaluate([make_case()], agent=agent)
+        assert "tools" not in agent.calls[0]
+
+    def test_a_tool_turn_records_every_call_and_the_summed_tokens(self):
+        agent, run = tools_run(
+            tool_use_response(("a", "query_projects", {"featured": True, "limit": 1}),
+                              input_tokens=10, output_tokens=2,
+                              cache_read_input_tokens=100, cache_creation_input_tokens=7),
+            response("He works at Clearway.", input_tokens=20, output_tokens=3,
+                     cache_read_input_tokens=200, cache_creation_input_tokens=0),
+        )
+        result = only(run)
+        assert result["status"] == "pass"
+        assert result["agent_calls"] == 2 and len(agent.calls) == 2
+        assert (result["input_tokens"], result["output_tokens"]) == (30, 5)
+        assert (result["cache_read_input_tokens"], result["cache_creation_input_tokens"]) == (300, 7)
+        assert result["stop_reason"] == "end_turn"
+        assert result["tool_calls"] == [
+            {"name": "query_projects", "input": {"featured": True, "limit": 1}, "is_error": False}]
+        assert len(result["call_latencies"]) == 2
+        assert result["turn_latency_seconds"] >= result["latency_seconds"] >= 0
+        assert run["token_totals"]["input_tokens"] == 30
+
+    def test_the_second_call_carries_the_tool_result(self):
+        agent, _ = tools_run(
+            tool_use_response(("a", "query_projects", {})), response("He works at Clearway."))
+        last = agent.calls[1]["messages"][-1]
+        assert last["role"] == "user" and last["content"][0]["type"] == "tool_result"
+        assert agent.calls[1]["system"] == agent.calls[0]["system"]
+
+    def test_a_case_without_tool_use_records_no_tool_calls(self):
+        _, run = tools_run(response("He works at Clearway."))
+        assert only(run)["tool_calls"] == [] and only(run)["agent_calls"] == 1
+
+    def test_a_failure_mid_turn_is_an_error_that_keeps_the_calls_made(self):
+        agent = FakeClient(
+            lambda kw: tool_use_response(("a", "query_projects", {}))
+            if len(agent.calls) == 1 else RuntimeError("boom"))
+        run = evaluate([make_case()], agent=agent, arm="tools")
+        result = only(run)
+        assert result["status"] == "error" and result["agent_calls"] == 1
+
+    def test_control_with_the_tools_arm_is_rejected_like_the_rag_arms(self):
+        with pytest.raises(ValueError, match="control"):
+            evaluate([make_case()], arm="tools", control="no-kb")
+
+    def test_top_k_is_ignored_on_the_tools_arm(self):
+        _, run = tools_run(response("He works at Clearway."), top_k=0)
+        assert run["top_k"] is None and only(run)["status"] == "pass"
+
+    def test_multi_trial_runs_keep_one_record_per_trial(self):
+        _, run = tools_run(
+            tool_use_response(("a", "query_projects", {})), response("Clearway"),
+            response("Clearway"), trials=2)
+        assert [r["agent_calls"] for r in run["results"]] == [2, 1]
+
+
+class TestSummaryToolLines:
+    def line(self, run, prefix="per case:"):
+        return next(l for l in format_summary(run).splitlines() if l.startswith(prefix))
+
+    def test_every_arm_prints_model_calls_per_case_and_tool_call_share(self):
+        line = self.line(evaluate([make_case(), make_case("off-topic-b")]))
+        assert "model calls=1.00" in line and "tool-call cases=0.0%" in line
+
+    def test_tools_arm_reports_mean_model_calls_and_share_of_cases_with_a_tool_call(self):
+        _, run = tools_run(
+            tool_use_response(("a", "query_projects", {})), response("Clearway"),
+            response("Clearway"),
+            case=None, trials=2)
+        line = self.line(run)
+        assert "model calls=1.50" in line and "tool-call cases=50.0%" in line
+
+    def test_per_call_means_stay_per_call_over_multi_call_turns(self):
+        _, run = tools_run(
+            tool_use_response(("a", "query_projects", {}), input_tokens=10, output_tokens=2),
+            response("Clearway", input_tokens=30, output_tokens=6))
+        line = self.line(run, "per call:")
+        assert "uncached=20.0" in line and "out=4.0" in line and "(n=2)" in line
+
+    def test_per_call_latency_percentiles_use_individual_calls(self):
+        _, run = tools_run(
+            tool_use_response(("a", "query_projects", {})), response("Clearway"))
+        only(run)["call_latencies"] = [0.1, 0.5]
+        only(run)["latency_seconds"] = 0.6
+        line = self.line(run, "per call:")
+        assert "latency median=300ms p90=500ms (n=2)" in line
+
+    def test_a_run_with_no_agent_calls_says_so(self):
+        run = evaluate([make_case()], agent=FakeClient(lambda kw: RuntimeError("boom")))
+        assert "n/a" in self.line(run)
+
+    def test_turn_latency_line_reports_whole_turns(self):
+        _, run = tools_run(
+            tool_use_response(("a", "query_projects", {})), response("Clearway"))
+        only(run)["turn_latency_seconds"] = 1.0
+        assert "turn latency median=1000ms" in self.line(run)
+
+    def test_older_result_files_without_the_new_fields_still_summarise(self):
+        run = evaluate([make_case()])
+        for key in ("call_latencies", "turn_latency_seconds", "tool_calls"):
+            only(run).pop(key, None)
+        assert "model calls=1.00" in format_summary(run)
+
+
+class TestToolsCli:
+    def test_dry_run_with_the_tools_arm_makes_no_call_and_prints_no_retrieval(
+        self, dataset_path, tmp_path, capsys
+    ):
+        code, factory = run_cli(["--dry-run", "--arm", "tools"], dataset_path, tmp_path, env={})
+        out = capsys.readouterr().out
+        assert code == 0 and factory.built == 0 and factory.client.calls == []
+        assert "retrieved" not in out and "off-topic-weather" not in out
+
+    def test_control_with_the_tools_arm_exits_2(self, dataset_path, tmp_path, capsys):
+        code, factory = run_cli(["--arm", "tools", "--control", "no-kb"], dataset_path, tmp_path)
+        assert code == 2 and factory.built == 0
+        assert "control" in capsys.readouterr().err
+
+    def test_retrieval_report_needs_a_rag_arm_not_the_tools_arm(
+        self, dataset_path, tmp_path, capsys
+    ):
+        code, _ = run_cli(["--dry-run", "--arm", "tools", "--retrieval-report"],
+                          dataset_path, tmp_path)
+        assert code == 2 and "--arm" in capsys.readouterr().err
+
+    def test_full_run_records_the_arm_and_prints_it(self, dataset_path, tmp_path, capsys):
+        code, _ = run_cli(["--arm", "tools"], dataset_path, tmp_path)
+        assert code == 0
+        out = capsys.readouterr().out
+        assert "arm=tools top_k=n/a" in out and "tool-call cases=" in out
+        saved = json.loads(next((tmp_path / "results").glob("*.json")).read_text())
+        assert saved["arm"] == "tools" and saved["top_k"] is None
+
+    def test_help_lists_the_tools_arm(self, capsys):
+        with pytest.raises(SystemExit):
+            main(["--help"])
+        assert "tools" in capsys.readouterr().out

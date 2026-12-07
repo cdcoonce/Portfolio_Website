@@ -2024,3 +2024,567 @@ class TestLoneSurrogatesRejected:
 
         request = ChatRequest.from_body('{"message":"hi \\ud83d\\ude00"}')
         assert request.messages[0]["content"] == "hi \U0001f600"
+
+
+# --- query_projects tool ------------------------------------------------------
+
+
+def _qp(title, date_sort=None, *, type="Independent", status="Complete",
+        featured=False, technologies=(), date=None, url=None):
+    project = {"title": title, "type": type, "status": status, "featured": featured,
+               "technologies": list(technologies), "url": url or f"https://x.test/{title}"}
+    if date_sort is not None:
+        project["date_sort"] = date_sort
+    if date is not None:
+        project["date"] = date
+    return project
+
+
+QP_TOOLS = ["Pandas", "Polars", "R"]
+QP_PROJECTS = [
+    _qp("Alpha", "2025-02", date="Feb 2025", featured=True,
+        technologies=["**Data:** Python, Pandas"]),
+    _qp("Bravo", "2025-02", date="Feb 2025", type="Guided Coursework",
+        technologies=["pandas, Polars"]),
+    _qp("Charlie", "2024-11", date="Nov 2024", status="In Progress", featured=True,
+        technologies=["Polars"]),
+    _qp("Delta", "2025-12", date="Dec 2025", technologies=["Rust"]),
+    _qp("Echo", None, date="March 2023", type="Academic", technologies=["R"]),
+    _qp("Foxtrot", None, type="Academic"),
+    _qp("Golf", "2025-02", date="Feb 2025"),
+]
+
+
+def _titles(result):
+    return [p["title"] for p in result["projects"]]
+
+
+def _query(**kwargs):
+    from lambda_function import query_projects
+    kwargs.setdefault("tool_names", QP_TOOLS)
+    return query_projects(QP_PROJECTS, **kwargs)
+
+
+class TestQueryProjects:
+    def test_no_filters_returns_every_project_newest_first_undated_last(self):
+        result = _query()
+        assert _titles(result) == [
+            "Delta", "Alpha", "Bravo", "Golf", "Charlie", "Echo", "Foxtrot"]
+        assert (result["count"], result["returned"]) == (7, 7)
+
+    def test_each_project_carries_exactly_the_documented_fields(self):
+        result = _query(tool="Polars", limit=1)
+        assert result["projects"][0] == {
+            "title": "Bravo", "date": "Feb 2025", "type": "Guided Coursework",
+            "status": "Complete", "featured": False, "url": "https://x.test/Bravo"}
+
+    def test_tool_matches_like_the_technology_index_case_insensitively(self):
+        assert _titles(_query(tool="Pandas", sort="title")) == ["Alpha", "Bravo"]
+        assert _titles(_query(tool="pANDAS", sort="title")) == ["Alpha", "Bravo"]
+
+    def test_short_tool_names_match_whole_tokens_only(self):
+        assert _titles(_query(tool="R")) == ["Echo"]
+
+    def test_unknown_tool_is_marked_rather_than_looking_like_no_projects(self):
+        result = _query(tool="NotARealTool")
+        assert result["unknown_tool"] == "NotARealTool"
+        assert (result["count"], result["projects"]) == (0, [])
+
+    def test_known_tool_with_no_match_is_not_marked_unknown(self):
+        result = _query(tool="Polars", project_type="Academic")
+        assert result["count"] == 0 and "unknown_tool" not in result
+
+    def test_tool_filter_works_without_a_vocabulary(self):
+        from lambda_function import query_projects
+        result = query_projects(QP_PROJECTS, tool="Polars")
+        assert sorted(_titles(result)) == ["Bravo", "Charlie"]
+
+    def test_type_is_an_exact_case_insensitive_match(self):
+        assert _titles(_query(project_type="independent", sort="title")) == [
+            "Alpha", "Charlie", "Delta", "Golf"]
+        assert _query(project_type="Indep")["count"] == 0
+
+    def test_unknown_type_lists_the_valid_values(self):
+        result = _query(project_type="Hobby")
+        assert result["count"] == 0
+        assert result["valid_types"] == ["Independent", "Guided Coursework", "Academic"]
+
+    def test_known_type_with_no_match_does_not_list_valid_values(self):
+        result = _query(project_type="Academic", featured=True)
+        assert result["count"] == 0 and "valid_types" not in result
+
+    def test_status_is_an_exact_case_insensitive_match(self):
+        assert _titles(_query(status="in progress")) == ["Charlie"]
+
+    def test_unknown_status_lists_the_valid_values(self):
+        result = _query(status="Paused")
+        assert result["count"] == 0
+        assert result["valid_statuses"] == ["Complete", "In Progress"]
+
+    def test_featured_true_false_and_none_are_three_different_filters(self):
+        assert _titles(_query(featured=True, sort="title")) == ["Alpha", "Charlie"]
+        assert _titles(_query(featured=False, sort="title")) == [
+            "Bravo", "Delta", "Echo", "Foxtrot", "Golf"]
+        assert _query(featured=None)["count"] == 7
+
+    def test_year_filters_and_excludes_undated_projects(self):
+        assert _titles(_query(year=2025)) == ["Delta", "Alpha", "Bravo", "Golf"]
+
+    def test_year_falls_back_to_the_date_text_like_the_project_index(self):
+        assert _titles(_query(year=2023)) == ["Echo"]
+
+    def test_month_alone_matches_that_month_in_any_year(self):
+        assert _titles(_query(month=11)) == ["Charlie"]
+        assert _titles(_query(month=2, sort="title")) == ["Alpha", "Bravo", "Golf"]
+
+    def test_year_and_month_combine(self):
+        assert _titles(_query(year=2025, month=12)) == ["Delta"]
+        assert _query(year=2024, month=12)["count"] == 0
+
+    def test_filters_combine_with_and(self):
+        assert _titles(_query(project_type="Independent", year=2025, featured=True)) == ["Alpha"]
+        assert _titles(_query(project_type="Guided Coursework", tool="Pandas")) == ["Bravo"]
+
+    def test_date_asc_puts_oldest_first_and_undated_last(self):
+        assert _titles(_query(sort="date_asc")) == [
+            "Echo", "Charlie", "Alpha", "Bravo", "Golf", "Delta", "Foxtrot"]
+
+    def test_ties_on_date_are_ordered_by_title_in_both_directions(self):
+        assert _titles(_query(year=2025, month=2, sort="date_asc")) == ["Alpha", "Bravo", "Golf"]
+        assert _titles(_query(year=2025, month=2, sort="date_desc")) == ["Alpha", "Bravo", "Golf"]
+
+    def test_title_sort_is_case_insensitive_alphabetical(self):
+        from lambda_function import query_projects
+        projects = [_qp("beta", "2025-01"), _qp("Alpha", "2024-01"), _qp("Charlie", "2023-01")]
+        assert _titles(query_projects(projects, sort="title")) == ["Alpha", "beta", "Charlie"]
+
+    def test_oldest_featured_project(self):
+        assert _titles(_query(featured=True, sort="date_asc", limit=1)) == ["Charlie"]
+
+    def test_count_is_before_the_limit_and_returned_is_after(self):
+        result = _query(limit=2)
+        assert (result["count"], result["returned"]) == (7, 2)
+        assert len(result["projects"]) == 2
+
+    def test_limit_larger_than_the_matches_returns_them_all(self):
+        result = _query(featured=True, limit=50)
+        assert (result["count"], result["returned"]) == (2, 2)
+
+    def test_unknown_sort_is_rejected(self):
+        with pytest.raises(ValueError):
+            _query(sort="newest")
+
+    def test_results_are_json_serialisable(self):
+        json.dumps(_query())
+
+    def test_does_not_mutate_its_input(self):
+        import copy
+        before = copy.deepcopy(QP_PROJECTS)
+        _query(sort="title", limit=1)
+        assert QP_PROJECTS == before
+
+
+class TestQueryProjectsOnTheRealKnowledgeBase:
+    def test_tool_filter_agrees_with_the_technology_index_for_every_tool(self):
+        from lambda_function import (build_technology_index, build_tool_vocabulary,
+                                     load_knowledge_base, query_projects)
+        kb = load_knowledge_base()
+        names = build_tool_vocabulary(kb)
+        index = build_technology_index(kb["projects"], names)
+        for name in names:
+            result = query_projects(kb["projects"], tool=name, tool_names=names)
+            assert "unknown_tool" not in result
+            assert sorted(_titles(result)) == sorted(index.get(name, [])), name
+
+    def test_every_project_is_returned_with_no_filters(self):
+        from lambda_function import load_knowledge_base, query_projects
+        kb = load_knowledge_base()
+        assert query_projects(kb["projects"])["count"] == len(kb["projects"])
+
+
+class TestQueryToolDefinition:
+    def _tool(self):
+        from lambda_function import build_query_projects_tool
+        return build_query_projects_tool(QP_PROJECTS)
+
+    def test_name_and_strict_object_schema(self):
+        tool = self._tool()
+        assert tool["name"] == "query_projects"
+        schema = tool["input_schema"]
+        assert schema["type"] == "object"
+        assert schema["additionalProperties"] is False
+        assert set(schema["properties"]) == {
+            "tool", "project_type", "status", "featured", "year", "month", "sort", "limit"}
+
+    def test_sort_enum_and_data_derived_type_and_status_enums(self):
+        props = self._tool()["input_schema"]["properties"]
+        assert props["sort"]["enum"] == ["date_desc", "date_asc", "title"]
+        assert props["project_type"]["enum"] == ["Independent", "Guided Coursework", "Academic"]
+        assert props["status"]["enum"] == ["Complete", "In Progress"]
+
+    def test_numeric_bounds(self):
+        props = self._tool()["input_schema"]["properties"]
+        assert (props["month"]["minimum"], props["month"]["maximum"]) == (1, 12)
+        assert props["limit"]["minimum"] == 1
+        assert props["year"]["type"] == "integer" and props["featured"]["type"] == "boolean"
+
+    def test_description_says_when_to_use_it_and_when_not_to(self):
+        text = self._tool()["description"]
+        for needle in ("two or more", "oldest", "count", "single lookup"):
+            assert needle in text
+
+    def test_definition_is_json_serialisable_and_deterministic(self):
+        from lambda_function import build_query_projects_tool
+        assert json.dumps(self._tool()) == json.dumps(build_query_projects_tool(QP_PROJECTS))
+
+
+class TestExecuteQueryProjects:
+    def _run(self, raw):
+        from lambda_function import execute_query_projects
+        return execute_query_projects(QP_PROJECTS, QP_TOOLS, raw)
+
+    def test_valid_input_returns_json_content_and_the_validated_input(self):
+        outcome = self._run({"featured": True, "sort": "date_asc", "limit": 1})
+        assert outcome.is_error is False
+        assert json.loads(outcome.content)["projects"][0]["title"] == "Charlie"
+        assert outcome.validated == {"featured": True, "sort": "date_asc", "limit": 1}
+
+    def test_empty_input_is_valid_and_lists_everything(self):
+        outcome = self._run({})
+        assert outcome.is_error is False and json.loads(outcome.content)["count"] == 7
+
+    @pytest.mark.parametrize("raw", [
+        None, "text", ["a"], 5,
+        {"nope": 1},
+        {"tool": 5}, {"tool": None}, {"tool": ""}, {"tool": "x" * 500},
+        {"project_type": 1}, {"status": ["a"]},
+        {"featured": "yes"}, {"featured": 1}, {"featured": None},
+        {"year": "2025"}, {"year": 2025.0}, {"year": True}, {"year": 99999}, {"year": -1},
+        {"month": 0}, {"month": 13}, {"month": "3"}, {"month": False},
+        {"limit": 0}, {"limit": -3}, {"limit": 1.5}, {"limit": "2"}, {"limit": True},
+        {"sort": "newest"}, {"sort": 3}, {"sort": None},
+    ])
+    def test_invalid_input_is_a_short_error_not_an_exception(self, raw):
+        outcome = self._run(raw)
+        assert outcome.is_error is True
+        assert outcome.validated is None
+        assert isinstance(outcome.content, str) and 0 < len(outcome.content) <= 120
+
+    def test_errors_name_the_offending_key_but_never_echo_values(self):
+        outcome = self._run({"tool": 12345678, "limit": "SECRET-VALUE"})
+        assert "SECRET-VALUE" not in outcome.content and "12345678" not in outcome.content
+        assert "limit" in outcome.content or "tool" in outcome.content
+
+    def test_unknown_key_is_named_and_truncated(self):
+        outcome = self._run({"k" * 300: "SECRET-VALUE"})
+        assert "SECRET-VALUE" not in outcome.content
+        assert len(outcome.content) <= 120
+
+    def test_an_unknown_tool_value_is_a_result_not_an_error(self):
+        outcome = self._run({"tool": "NotARealTool"})
+        assert outcome.is_error is False
+        assert json.loads(outcome.content)["unknown_tool"] == "NotARealTool"
+
+
+# --- ChatAgent tool-use loop --------------------------------------------------
+
+
+class FakeToolUseBlock:
+    def __init__(self, id, name, input) -> None:
+        self.type, self.id, self.name, self.input = "tool_use", id, name, input
+
+
+def _resp(*blocks, stop_reason="end_turn", **usage):
+    fields = dict(input_tokens=1, output_tokens=1, cache_read_input_tokens=0,
+                  cache_creation_input_tokens=0)
+    fields.update(usage)
+    return FakeResponse(list(blocks), model="m-final", stop_reason=stop_reason,
+                        usage=FakeUsage(**fields))
+
+
+def _use(*calls, text=None, **usage):
+    blocks = [FakeTextBlock(text)] if text else []
+    blocks += [FakeToolUseBlock(i, n, inp) for i, n, inp in calls]
+    return _resp(*blocks, stop_reason="tool_use", **usage)
+
+
+def _say(text="final answer", **usage):
+    return _resp(FakeTextBlock(text), **usage)
+
+
+class ScriptedClient:
+    """Returns the scripted responses in order; records a deep copy of each call."""
+
+    def __init__(self, *responses, repeat_last=False) -> None:
+        self.messages = self
+        self._responses = list(responses)
+        self._repeat_last = repeat_last
+        self.calls: list[dict] = []
+
+    def create(self, **kwargs):
+        import copy
+        self.calls.append(copy.deepcopy(kwargs))
+        if len(self._responses) > 1 or not self._repeat_last:
+            return self._responses.pop(0)
+        return self._responses[0]
+
+
+TOOL_KB = {
+    "skills": [{"category": "Data", "tools": ["Pandas", "Polars"]}],
+    "projects": QP_PROJECTS,
+}
+
+
+def _tool_agent(client, **kwargs):
+    from lambda_function import ChatAgent
+    return ChatAgent(client=client, system_prompt="SYS", tools_enabled=True,
+                     knowledge_base=TOOL_KB, **kwargs)
+
+
+def _req():
+    from lambda_function import ChatRequest
+    return ChatRequest([{"role": "user", "content": "oldest featured?"}])
+
+
+class TestChatAgentToolsDisabled:
+    def test_default_request_has_no_tool_arguments_and_matches_explicit_false(self):
+        from lambda_function import ChatAgent
+        first, second = RecordingClient(_full_response()), RecordingClient(_full_response())
+        ChatAgent(client=first, system_prompt="s").respond(_req())
+        ChatAgent(client=second, system_prompt="s", tools_enabled=False).respond(_req())
+        assert first.calls == second.calls
+        assert set(first.calls[0]) == {"model", "max_tokens", "system", "messages"}
+
+    def test_a_tool_use_response_is_not_followed_when_disabled(self):
+        from lambda_function import ChatAgent, EmptyResponseError
+        client = ScriptedClient(_use(("t1", "query_projects", {})))
+        with pytest.raises(EmptyResponseError):
+            ChatAgent(client=client, system_prompt="s").respond(_req())
+        assert len(client.calls) == 1
+
+    def test_reply_defaults_describe_a_single_call(self):
+        from lambda_function import ChatAgent
+        reply = ChatAgent(client=RecordingClient(_full_response()), system_prompt="s").respond(_req())
+        assert (reply.model_calls, reply.tool_calls, reply.tools_enabled) == (1, (), False)
+
+
+class TestChatAgentToolLoop:
+    def test_first_request_offers_the_tool_and_keeps_the_cached_system_block(self):
+        from lambda_function import QUERY_PROJECTS_TOOL_NAME
+        client = ScriptedClient(_say())
+        _tool_agent(client).respond(_req())
+        (call,) = client.calls
+        assert [t["name"] for t in call["tools"]] == [QUERY_PROJECTS_TOOL_NAME]
+        assert call["system"] == [
+            {"type": "text", "text": "SYS", "cache_control": {"type": "ephemeral"}}]
+        assert "tool_choice" not in call
+        assert call["messages"] == [{"role": "user", "content": "oldest featured?"}]
+
+    def test_no_tool_use_means_one_call_and_no_tool_calls(self):
+        reply = _tool_agent(ScriptedClient(_say("hi"))).respond(_req())
+        assert (reply.text, reply.model_calls, reply.tool_calls, reply.tools_enabled) == (
+            "hi", 1, (), True)
+
+    def test_tool_use_is_executed_and_answered_in_a_second_call(self):
+        client = ScriptedClient(
+            _use(("tu_1", "query_projects", {"featured": True, "sort": "date_asc", "limit": 1}),
+                 text="Checking."),
+            _say("Charlie is the oldest."))
+        reply = _tool_agent(client).respond(_req())
+        assert reply.text == "Charlie is the oldest."
+        first, second = client.calls
+        assert second["messages"][:1] == first["messages"]
+        assistant, results = second["messages"][1], second["messages"][2]
+        assert assistant == {"role": "assistant", "content": [
+            {"type": "text", "text": "Checking."},
+            {"type": "tool_use", "id": "tu_1", "name": "query_projects",
+             "input": {"featured": True, "sort": "date_asc", "limit": 1}}]}
+        assert results["role"] == "user"
+        (block,) = results["content"]
+        assert block["type"] == "tool_result" and block["tool_use_id"] == "tu_1"
+        assert not block.get("is_error")
+        assert json.loads(block["content"])["projects"][0]["title"] == "Charlie"
+
+    def test_every_tool_use_block_is_answered_in_order_in_one_user_message(self):
+        client = ScriptedClient(
+            _use(("a", "query_projects", {"year": 2025}), ("b", "query_projects", {"month": 11})),
+            _say())
+        reply = _tool_agent(client).respond(_req())
+        content = client.calls[1]["messages"][2]["content"]
+        assert [b["tool_use_id"] for b in content] == ["a", "b"]
+        assert len(reply.tool_calls) == 2
+
+    def test_reply_lists_tool_calls_with_validated_input_and_no_results(self):
+        client = ScriptedClient(_use(("a", "query_projects", {"year": 2025})), _say())
+        reply = _tool_agent(client).respond(_req())
+        assert reply.tool_calls == (
+            {"name": "query_projects", "input": {"year": 2025}, "is_error": False},)
+
+    def test_invalid_input_becomes_an_error_tool_result_not_an_exception(self):
+        client = ScriptedClient(
+            _use(("a", "query_projects", {"month": 99, "evil": "SECRET-VALUE"})), _say("ok"))
+        reply = _tool_agent(client).respond(_req())
+        (block,) = client.calls[1]["messages"][2]["content"]
+        assert block["is_error"] is True and block["tool_use_id"] == "a"
+        assert "SECRET-VALUE" not in json.dumps(block)
+        assert reply.text == "ok"
+        assert reply.tool_calls == ({"name": "query_projects", "input": None, "is_error": True},)
+
+    def test_unknown_tool_name_becomes_an_error_tool_result(self):
+        client = ScriptedClient(_use(("a", "delete_everything", {"x": 1})), _say())
+        reply = _tool_agent(client).respond(_req())
+        (block,) = client.calls[1]["messages"][2]["content"]
+        assert block["is_error"] is True and "delete_everything" not in block["content"]
+        assert reply.tool_calls[0]["is_error"] is True
+
+    def test_loop_stops_at_the_cap_and_the_final_call_offers_no_tools(self):
+        from lambda_function import MAX_TOOL_ROUNDS
+        client = ScriptedClient(_use(("a", "query_projects", {})), repeat_last=True)
+        from lambda_function import EmptyResponseError
+        with pytest.raises(EmptyResponseError):
+            _tool_agent(client).respond(_req())
+        assert len(client.calls) == MAX_TOOL_ROUNDS + 1 == 3
+        for call in client.calls[:-1]:
+            assert "tool_choice" not in call
+        assert client.calls[-1]["tool_choice"] == {"type": "none"}
+
+    def test_the_final_call_keeps_the_tool_definitions_so_the_request_stays_valid(self):
+        from lambda_function import EmptyResponseError
+        client = ScriptedClient(_use(("a", "query_projects", {})), repeat_last=True)
+        with pytest.raises(EmptyResponseError):
+            _tool_agent(client).respond(_req())
+        assert client.calls[-1]["tools"] == client.calls[0]["tools"]
+
+    def test_text_on_the_final_capped_call_is_returned(self):
+        client = ScriptedClient(
+            _use(("a", "query_projects", {})), _use(("b", "query_projects", {})),
+            _say("done"))
+        reply = _tool_agent(client).respond(_req())
+        assert (reply.text, reply.model_calls) == ("done", 3)
+
+    def test_system_block_is_identical_and_first_on_every_call(self):
+        client = ScriptedClient(
+            _use(("a", "query_projects", {})), _use(("b", "query_projects", {})), _say())
+        _tool_agent(client).respond(_req())
+        assert len({json.dumps(c["system"], sort_keys=True) for c in client.calls}) == 1
+        assert client.calls[0]["system"][0]["cache_control"] == {"type": "ephemeral"}
+
+    def test_usage_is_summed_across_calls_and_stop_reason_is_the_last(self):
+        client = ScriptedClient(
+            _use(("a", "query_projects", {}), input_tokens=10, output_tokens=2,
+                 cache_read_input_tokens=100, cache_creation_input_tokens=1000),
+            _resp(FakeTextBlock("x"), stop_reason="max_tokens", input_tokens=20,
+                  output_tokens=3, cache_read_input_tokens=200, cache_creation_input_tokens=0))
+        reply = _tool_agent(client).respond(_req())
+        assert (reply.input_tokens, reply.output_tokens) == (30, 5)
+        assert (reply.cache_read_input_tokens, reply.cache_creation_input_tokens) == (300, 1000)
+        assert reply.stop_reason == "max_tokens" and reply.model == "m-final"
+        assert reply.model_calls == 2
+
+    def test_the_callers_message_list_is_not_mutated(self):
+        request = _req()
+        before = json.dumps(request.messages)
+        _tool_agent(ScriptedClient(_use(("a", "query_projects", {})), _say())).respond(request)
+        assert json.dumps(request.messages) == before
+
+    def test_api_error_mid_loop_is_an_api_error(self):
+        import anthropic
+        from lambda_function import ApiError
+
+        class Failing(ScriptedClient):
+            def create(self, **kwargs):
+                if self.calls:
+                    raise anthropic.APIError(message="down", request=None, body=None)
+                return super().create(**kwargs)
+
+        with pytest.raises(ApiError):
+            _tool_agent(Failing(_use(("a", "query_projects", {})), _say())).respond(_req())
+
+    def test_tools_enabled_loads_the_bundled_knowledge_base_by_default(self):
+        from lambda_function import ChatAgent
+        client = ScriptedClient(_say())
+        ChatAgent(client=client, system_prompt="s", tools_enabled=True).respond(_req())
+        enum = client.calls[0]["tools"][0]["input_schema"]["properties"]["project_type"]["enum"]
+        assert "Guided Coursework" in enum
+
+    def test_tools_are_not_sent_when_a_disabled_agent_is_given_a_knowledge_base(self):
+        from lambda_function import ChatAgent
+        client = ScriptedClient(_say())
+        ChatAgent(client=client, system_prompt="s", knowledge_base=TOOL_KB).respond(_req())
+        assert "tools" not in client.calls[0]
+
+
+class TestToolsEnabledFromEnv:
+    @pytest.mark.parametrize("value", ["1", "true", "TRUE", " True "])
+    def test_enabling_values(self, value):
+        from lambda_function import tools_enabled_from_env
+        assert tools_enabled_from_env({"CHAT_TOOLS_ENABLED": value}) is True
+
+    @pytest.mark.parametrize("value", ["", "0", "false", "yes", "on", "2"])
+    def test_everything_else_is_off(self, value):
+        from lambda_function import tools_enabled_from_env
+        assert tools_enabled_from_env({"CHAT_TOOLS_ENABLED": value}) is False
+
+    def test_unset_is_off(self):
+        from lambda_function import tools_enabled_from_env
+        assert tools_enabled_from_env({}) is False
+
+    def _default_call(self, monkeypatch, env_value):
+        import lambda_function
+        client = RecordingClient(_full_response())
+        monkeypatch.setattr(lambda_function.anthropic, "Anthropic", lambda: client)
+        monkeypatch.setattr(lambda_function, "build_system_prompt", lambda: "KB PROMPT")
+        if env_value is None:
+            monkeypatch.delenv("CHAT_TOOLS_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("CHAT_TOOLS_ENABLED", env_value)
+        lambda_function.create_default_agent().respond(_req())
+        return client.calls[0]
+
+    def test_production_default_agent_has_tools_off(self, monkeypatch):
+        assert "tools" not in self._default_call(monkeypatch, None)
+
+    def test_the_switch_turns_the_default_agent_tools_on(self, monkeypatch):
+        assert "tools" in self._default_call(monkeypatch, "1")
+
+
+class TestChatLogToolFields:
+    def _reply(self, **fields):
+        from lambda_function import ChatReply
+        base = dict(text="a", model="m", stop_reason="end_turn", input_tokens=1,
+                    output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+        base.update(fields)
+        return ChatReply(**base)
+
+    def _log(self, reply):
+        from lambda_function import build_chat_log
+        return build_chat_log(status=200, outcome="ok", latency_ms=1, request_id="r",
+                              request=_req(), reply=reply)
+
+    def test_disabled_log_line_has_no_tool_fields(self):
+        record = self._log(self._reply())
+        assert "model_calls" not in record and "tool_calls" not in record
+
+    def test_enabled_log_line_counts_calls_and_never_records_inputs(self):
+        reply = self._reply(
+            tools_enabled=True, model_calls=3,
+            tool_calls=({"name": "query_projects", "input": {"tool": "PLANTED-INPUT"},
+                         "is_error": False},) * 2)
+        record = self._log(reply)
+        assert (record["model_calls"], record["tool_calls"]) == (3, 2)
+        assert "PLANTED-INPUT" not in json.dumps(record)
+
+    def test_enabled_with_no_tool_use_logs_zero(self):
+        record = self._log(self._reply(tools_enabled=True, model_calls=1))
+        assert (record["model_calls"], record["tool_calls"]) == (1, 0)
+
+    def test_handler_logs_the_fields_end_to_end(self, caplog):
+        from lambda_function import handler_with_agent
+        agent = _tool_agent(ScriptedClient(
+            _use(("a", "query_projects", {"year": 2025})), _say("done")))
+        caplog.set_level(logging.INFO)
+        result = handler_with_agent(
+            _post_event({"message": "2025 projects?"}), FakeContext(), agent)
+        assert result["statusCode"] == 200
+        record = _only_record(caplog)
+        assert (record["model_calls"], record["tool_calls"]) == (2, 1)
