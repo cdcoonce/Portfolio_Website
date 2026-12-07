@@ -1,0 +1,373 @@
+"""Tests for the server-side length cap: the pure guard and the streaming agent."""
+
+import json
+import logging
+import sys
+from pathlib import Path
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from evals.fakes import (  # noqa: E402
+    StreamingFakeClient,
+    chunked,
+    text_response,
+    tool_use_response,
+)
+
+
+def words(n: int, word: str = "alpha") -> str:
+    return " ".join([word] * n)
+
+
+def prose(n: int) -> str:
+    """n words in sentences of ten words, ending with a period."""
+    sentences = []
+    for i in range(n // 10):
+        sentences.append(" ".join(["Word"] + [f"w{i}x{j}" for j in range(8)] + ["end."]))
+    return " ".join(sentences)
+
+
+PROJECTS = [
+    {"title": "Oura Ring Health Data Pipeline", "url": "https://github.com/cdcoonce/Oura-Pipeline"},
+    {"title": "Ring", "url": "https://example.com/ring"},
+    {"title": "Portfolio Website", "url": "https://charleslikesdata.com"},
+]
+
+
+class TestIsListShaped:
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "- one\n- two",
+            "* one\n* two",
+            "• one\n• two",
+            "1. one\n2. two",
+            "1) one\n2) two",
+            "Intro:\n  - one\n  - two\nend",
+        ],
+    )
+    def test_two_item_lines_are_a_list(self, text):
+        from lambda_function import is_list_shaped
+        assert is_list_shaped(text) is True
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "- only one dash line\nthen prose",
+            "He works well - really well - on pipelines.",
+            "Plain prose.\nSecond line of prose.",
+            "**Bold** start\n**Bold** again",
+            "1.5 million rows\n2.5 million rows",
+        ],
+    )
+    def test_prose_is_not_a_list(self, text):
+        from lambda_function import is_list_shaped
+        assert is_list_shaped(text) is False
+
+
+class TestShouldStop:
+    def test_cap_constant(self):
+        from lambda_function import LENGTH_CAP_WORDS
+        assert LENGTH_CAP_WORDS == 150
+
+    def test_150_words_is_fine_151_stops(self):
+        from lambda_function import should_stop
+        assert should_stop(words(150)) is False
+        assert should_stop(words(151)) is True
+
+    def test_a_long_list_never_stops(self):
+        from lambda_function import should_stop
+        text = "\n".join(f"- item {i} " + words(10) for i in range(30))
+        assert should_stop(text) is False
+
+
+class TestTrimToCap:
+    def test_short_text_is_unchanged_apart_from_trailing_whitespace(self):
+        from lambda_function import trim_to_cap
+        assert trim_to_cap("Hello there.  \n") == "Hello there."
+
+    def test_ends_on_the_last_sentence_end_inside_the_span(self):
+        from lambda_function import trim_to_cap
+        out = trim_to_cap(prose(300))
+        assert out.endswith("end.")
+        assert len(out.split()) <= 150
+        assert len(out.split()) >= 140
+
+    def test_whitespace_inside_is_preserved(self):
+        from lambda_function import trim_to_cap
+        text = "First one.\n\nSecond one. " + prose(300)
+        assert trim_to_cap(text).startswith("First one.\n\nSecond one. ")
+
+    @pytest.mark.parametrize(
+        "bit",
+        [
+            "The score was 36.5 overall",
+            "across U.S. metros today",
+            "across U.S. Metros today",
+            "better than vs. kNN here",
+            "better than vs. KNN here",
+            "see https://example.com/a.b/c today",
+        ],
+    )
+    def test_never_cuts_inside_a_decimal_abbreviation_or_url(self, bit):
+        from lambda_function import trim_to_cap
+        # The tricky bit sits in the second half with no real sentence end after
+        # it; the only sentence end is early, so the cut falls back to the
+        # ellipsis and must keep the whole bit.
+        text = "Intro sentence ends here. " + words(60) + " " + bit + " " + words(100)
+        out = trim_to_cap(text)
+        assert out.endswith("…")
+        assert bit in out
+
+    @pytest.mark.parametrize("bit", ["U.S. Metros", "vs. KNN"])
+    def test_abbreviation_before_a_capital_is_not_a_sentence_end(self, bit):
+        from lambda_function import trim_to_cap
+        text = words(100) + " " + bit + " " + words(100)
+        out = trim_to_cap(text)
+        assert out.endswith("…") and bit in out
+
+    def test_does_not_cut_at_a_decimal_period(self):
+        from lambda_function import trim_to_cap
+        text = words(70) + " It scored 36.5 which is high " + prose(300)
+        out = trim_to_cap(text)
+        assert not out.endswith("36.")
+        assert out.endswith("end.")
+
+    def test_ellipsis_fallback_when_no_sentence_end_in_second_half(self):
+        from lambda_function import trim_to_cap
+        text = "Short start. " + words(300)
+        out = trim_to_cap(text)
+        assert out.endswith("…")
+        assert len(out.split()) == 150
+
+    def test_ellipsis_is_not_glued_to_a_url(self):
+        from lambda_function import trim_to_cap
+        text = words(149) + " https://example.com/x " + words(100)
+        out = trim_to_cap(text)
+        assert "https://example.com/x…" not in out
+        assert out.endswith("…")
+
+    def test_sentence_end_with_closing_quote(self):
+        from lambda_function import trim_to_cap
+        text = words(40) + ' He said "stop." ' + "Then more words " + prose(300)
+        assert trim_to_cap(prose(300)).endswith("end.")
+        assert trim_to_cap(text) != ""
+
+    def test_result_never_exceeds_the_cap(self):
+        from lambda_function import trim_to_cap
+        for n in (151, 200, 400):
+            assert len(trim_to_cap(words(n)).split()) <= 150
+            assert len(trim_to_cap(prose(n - n % 10)).split()) <= 150
+
+
+class TestAppendMissingLink:
+    def test_appended_when_missing_and_a_title_is_present(self):
+        from lambda_function import append_missing_link
+        out = append_missing_link("The Portfolio Website runs on Astro.", PROJECTS)
+        assert out == "The Portfolio Website runs on Astro. https://charleslikesdata.com"
+
+    def test_title_match_is_case_insensitive(self):
+        from lambda_function import append_missing_link
+        assert append_missing_link("see portfolio website now", PROJECTS).endswith(
+            " https://charleslikesdata.com")
+
+    def test_not_appended_when_a_url_exists(self):
+        from lambda_function import append_missing_link
+        text = "Portfolio Website is at http://elsewhere.dev ok"
+        assert append_missing_link(text, PROJECTS) == text
+
+    def test_earliest_title_wins(self):
+        from lambda_function import append_missing_link
+        out = append_missing_link("Portfolio Website then the Oura Ring Health Data Pipeline.", PROJECTS)
+        assert out.endswith(" https://charleslikesdata.com")
+
+    def test_longest_title_wins_an_overlap(self):
+        from lambda_function import append_missing_link
+        out = append_missing_link("The Oura Ring Health Data Pipeline is great.", PROJECTS)
+        assert out.endswith(" https://github.com/cdcoonce/Oura-Pipeline")
+
+    def test_unchanged_when_no_title(self):
+        from lambda_function import append_missing_link
+        assert append_missing_link("Nothing relevant here.", PROJECTS) == "Nothing relevant here."
+
+
+# ---------------------------------------------------------------- agent
+
+
+def _agent(client, **kwargs):
+    from lambda_function import ChatAgent
+    return ChatAgent(client=client, system_prompt="SYS", length_cap_enabled=True,
+                     knowledge_base={"projects": PROJECTS, "skills": []}, **kwargs)
+
+
+def _req():
+    from lambda_function import ChatRequest
+    return ChatRequest([{"role": "user", "content": "tell me about the portfolio"}])
+
+
+LONG_PROSE = "The Portfolio Website is covered here. " + prose(300)
+
+
+def _long_prose_client():
+    return StreamingFakeClient((chunked(LONG_PROSE), text_response(LONG_PROSE, input_tokens=70,
+                                cache_read_input_tokens=900, output_tokens=410)))
+
+
+class TestAgentCapOn:
+    def test_long_prose_is_stopped_early_and_trimmed(self):
+        client = _long_prose_client()
+        reply = _agent(client).respond(_req())
+        (manager,) = client.managers
+        assert manager.exited and manager.exited_early
+        assert manager.stream.consumed < len(chunked(LONG_PROSE))
+        body, _, link = reply.text.rpartition(" ")
+        assert link == "https://charleslikesdata.com"
+        assert len(body.split()) <= 150 and body.endswith("end.")
+        assert reply.stop_reason == "length_cap"
+        assert reply.length_capped is True
+        assert len(client.stream_calls) == 1 and client.create_calls == []
+
+    def test_usage_comes_from_the_snapshot(self):
+        from evals.fakes import SNAPSHOT_OUTPUT_TOKENS
+        reply = _agent(_long_prose_client()).respond(_req())
+        assert (reply.input_tokens, reply.cache_read_input_tokens) == (70, 900)
+        assert reply.output_tokens == SNAPSHOT_OUTPUT_TOKENS
+        assert reply.model == "claude-fake-model"
+
+    def test_a_long_list_is_not_capped(self):
+        text = "\n".join(f"- Project {i} " + words(12) for i in range(25))
+        assert len(text.split()) > 300
+        client = StreamingFakeClient((chunked(text), text_response(text)))
+        reply = _agent(client).respond(_req())
+        assert reply.text == text
+        assert reply.length_capped is False and reply.stop_reason == "end_turn"
+        assert client.managers[0].exited_early is False
+
+    def test_a_short_answer_matches_the_non_streaming_path(self):
+        from lambda_function import ChatAgent
+        final = text_response("Short answer.", input_tokens=5, output_tokens=7,
+                              cache_read_input_tokens=3, cache_creation_input_tokens=2)
+        streamed = _agent(StreamingFakeClient((["Short ", "answer."], final))).respond(_req())
+        plain_client = StreamingFakeClient((["x"], final))
+        plain = ChatAgent(client=plain_client, system_prompt="SYS").respond(_req())
+        assert streamed == plain
+
+    def test_the_stream_gets_the_same_kwargs_as_create(self):
+        from lambda_function import ChatAgent
+        final = text_response("ok.")
+        on = StreamingFakeClient((["ok."], final))
+        off = StreamingFakeClient((["ok."], final))
+        _agent(on).respond(_req())
+        ChatAgent(client=off, system_prompt="SYS").respond(_req())
+        assert on.stream_calls == off.create_calls
+
+    def test_tool_round_then_long_final_answer_is_capped_on_the_final_round(self):
+        from lambda_function import QUERY_PROJECTS_TOOL_NAME
+        use = tool_use_response(("t1", QUERY_PROJECTS_TOOL_NAME, {"year": 2025}), input_tokens=40)
+        client = StreamingFakeClient(([], use), (chunked(LONG_PROSE), text_response(
+            LONG_PROSE, input_tokens=60)))
+        reply = _agent(client, tools_enabled=True).respond(_req())
+        assert len(client.stream_calls) == 2 and client.create_calls == []
+        second = client.stream_calls[1]["messages"]
+        assert second[-1]["content"][0]["type"] == "tool_result"
+        assert second[-2]["content"][0]["type"] == "tool_use"
+        assert reply.length_capped and reply.stop_reason == "length_cap"
+        assert reply.model_calls == 2 and len(reply.tool_calls) == 1
+        assert reply.input_tokens == 100
+        assert client.managers[1].exited_early
+
+    def test_a_tool_round_without_long_text_is_not_capped(self):
+        from lambda_function import QUERY_PROJECTS_TOOL_NAME
+        use = tool_use_response(("t1", QUERY_PROJECTS_TOOL_NAME, {}))
+        client = StreamingFakeClient(([], use), (["Done."], text_response("Done.")))
+        reply = _agent(client, tools_enabled=True).respond(_req())
+        assert (reply.text, reply.length_capped, reply.model_calls) == ("Done.", False, 2)
+
+    def test_cap_off_uses_create_and_never_streams(self):
+        from lambda_function import ChatAgent
+        client = StreamingFakeClient((chunked(LONG_PROSE), text_response(LONG_PROSE)))
+        reply = ChatAgent(client=client, system_prompt="SYS").respond(_req())
+        assert client.stream_calls == [] and len(client.create_calls) == 1
+        assert reply.text == LONG_PROSE and reply.length_capped is False
+        explicit = ChatAgent(client=client, system_prompt="SYS", length_cap_enabled=False)
+        explicit.respond(_req())
+        assert client.stream_calls == []
+
+    def test_api_errors_from_the_stream_become_api_error(self):
+        import anthropic
+        import httpx
+        from lambda_function import ApiError
+
+        class Boom:
+            messages = None
+
+            def __init__(self):
+                self.messages = self
+
+            def stream(self, **kwargs):
+                raise anthropic.APIConnectionError(
+                    request=httpx.Request("POST", "https://x.invalid"))
+
+        with pytest.raises(ApiError):
+            _agent(Boom()).respond(_req())
+
+
+class TestLengthCapSwitch:
+    @pytest.mark.parametrize("value", ["0", "false", "OFF", " no "])
+    def test_off_values(self, value):
+        from lambda_function import length_cap_enabled_from_env
+        assert length_cap_enabled_from_env({"CHAT_LENGTH_CAP_ENABLED": value}) is False
+
+    @pytest.mark.parametrize("value", ["1", "true", "on", "", "anything"])
+    def test_on_values(self, value):
+        from lambda_function import length_cap_enabled_from_env
+        assert length_cap_enabled_from_env({"CHAT_LENGTH_CAP_ENABLED": value}) is True
+
+    def test_default_is_on(self):
+        from lambda_function import length_cap_enabled_from_env
+        assert length_cap_enabled_from_env({}) is True
+
+    def _default_agent(self, monkeypatch, value):
+        import lambda_function
+        client = StreamingFakeClient((["ok."], text_response("ok.")))
+        monkeypatch.setattr(lambda_function.anthropic, "Anthropic", lambda: client)
+        monkeypatch.setattr(lambda_function, "build_system_prompt", lambda: "KB")
+        monkeypatch.delenv("CHAT_TOOLS_ENABLED", raising=False)
+        if value is None:
+            monkeypatch.delenv("CHAT_LENGTH_CAP_ENABLED", raising=False)
+        else:
+            monkeypatch.setenv("CHAT_LENGTH_CAP_ENABLED", value)
+        lambda_function.create_default_agent().respond(_req())
+        return client
+
+    def test_production_default_streams(self, monkeypatch):
+        client = self._default_agent(monkeypatch, None)
+        assert len(client.stream_calls) == 1 and client.create_calls == []
+
+    def test_the_switch_turns_it_off(self, monkeypatch):
+        client = self._default_agent(monkeypatch, "0")
+        assert client.stream_calls == [] and len(client.create_calls) == 1
+
+
+class TestChatLogLengthCapped:
+    def _log(self, **fields):
+        from lambda_function import ChatReply, build_chat_log
+        base = dict(text="PLANTED-ANSWER", model="m", stop_reason="length_cap", input_tokens=1,
+                    output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+        base.update(fields)
+        return build_chat_log(status=200, outcome="ok", latency_ms=1, request_id="r",
+                              request=_req(), reply=ChatReply(**base))
+
+    def test_true_when_capped_and_not_truncated(self):
+        record = self._log(length_capped=True)
+        assert record["length_capped"] is True and record["truncated"] is False
+        assert record["stop_reason"] == "length_cap"
+
+    def test_false_by_default_and_truncated_keeps_its_meaning(self):
+        record = self._log(stop_reason="max_tokens")
+        assert record["length_capped"] is False and record["truncated"] is True
+
+    def test_never_logs_the_answer(self):
+        assert "PLANTED-ANSWER" not in json.dumps(self._log(length_capped=True))

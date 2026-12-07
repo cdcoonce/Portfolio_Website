@@ -36,6 +36,7 @@ SYSTEM_CACHE_CONTROL = {"type": "ephemeral"}
 # after them is the answer call (MAX_TOOL_ROUNDS + 1 model calls at most).
 MAX_TOOL_ROUNDS = 2
 TOOLS_ENV_VAR = "CHAT_TOOLS_ENABLED"
+LENGTH_CAP_ENV_VAR = "CHAT_LENGTH_CAP_ENABLED"
 
 
 # --- Error hierarchy with HTTP status semantics ---
@@ -768,6 +769,111 @@ def tools_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
     return str(source.get(TOOLS_ENV_VAR, "")).strip().lower() not in ("0", "false", "off", "no")
 
 
+def length_cap_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
+    """Whether the server-side length cap is on. On unless switched off.
+
+    ``CHAT_LENGTH_CAP_ENABLED`` set to ``0``, ``false``, ``off`` or ``no``
+    (case-insensitive) turns it off; unset or anything else leaves it on.
+    """
+    source = os.environ if env is None else env
+    return str(source.get(LENGTH_CAP_ENV_VAR, "")).strip().lower() not in (
+        "0",
+        "false",
+        "off",
+        "no",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Length cap guard: pure functions, no I/O. The agent streams the model's
+# answer and stops generation once ``should_stop`` fires, then ``trim_to_cap``
+# and ``append_missing_link`` shape what is returned.
+# ---------------------------------------------------------------------------
+
+LENGTH_CAP_WORDS = 150
+LENGTH_CAP_STOP_REASON = "length_cap"
+_CLOSERS = "\"')\\]\u201d\u2019"
+_LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+\S", re.MULTILINE)
+_SENTENCE_END_RE = re.compile(r"[.!?][" + _CLOSERS + r"]*(?=\s+[A-Z])")
+_SPAN_END_RE = re.compile(r"[.!?][" + _CLOSERS + r"]*\Z")
+_INITIALS_RE = re.compile(r"(?:[A-Za-z]\.)+")
+_ABBREVIATIONS = frozenset({"vs.", "e.g.", "i.e.", "approx.", "dr.", "mr.", "mrs.", "ms.", "st."})
+_URL_RE = re.compile(r"https?://", re.IGNORECASE)
+
+
+def is_list_shaped(text: str) -> bool:
+    """True when at least two lines start like a list item (bullet or number)."""
+    return len(_LIST_ITEM_RE.findall(text)) >= 2
+
+
+def should_stop(text: str) -> bool:
+    """True when ``text`` is prose (not a list) of more than ``LENGTH_CAP_WORDS`` words."""
+    return len(text.split()) > LENGTH_CAP_WORDS and not is_list_shaped(text)
+
+
+def _ends_abbreviation(span: str, end: int) -> bool:
+    """Whether the period closing ``span[:end]`` belongs to an abbreviation."""
+    match = re.search(r"\S+\Z", span[:end].rstrip(_CLOSERS + ".!?") + ".")
+    token = match.group() if match else ""
+    return token.lower() in _ABBREVIATIONS or bool(_INITIALS_RE.fullmatch(token))
+
+
+def trim_to_cap(text: str) -> str:
+    """Keep at most ``LENGTH_CAP_WORDS`` words, ending on a sentence end.
+
+    The cut is the last sentence end (``.``, ``!`` or ``?``, optionally
+    followed by a closing quote or bracket, then whitespace and an uppercase
+    letter, or the end of the kept span) in the second half of the span; not
+    after an abbreviation such as ``vs.`` or ``U.S.``, and never inside a
+    decimal or URL (no whitespace follows those periods). With none there, the
+    text is cut at a word boundary and ``…`` is appended. Whitespace inside the
+    kept text is preserved; trailing whitespace is stripped.
+    """
+    words = list(re.finditer(r"\S+", text))
+    if len(words) <= LENGTH_CAP_WORDS:
+        return text.rstrip()
+    span = text[: words[LENGTH_CAP_WORDS - 1].end()]
+    ends = [m.end() for m in _SENTENCE_END_RE.finditer(span)]
+    tail = _SPAN_END_RE.search(span)
+    if tail:
+        ends.append(tail.end())
+    for end in sorted(ends, reverse=True):
+        if end * 2 < len(span):
+            break
+        if not _ends_abbreviation(span, end):
+            return span[:end].rstrip()
+    kept = span.rstrip()
+    last = re.search(r"\S+\Z", kept)
+    if last and _URL_RE.match(last.group()):
+        kept = kept[: last.start()].rstrip()
+    return kept.rstrip(",;:") + "…"
+
+
+def append_missing_link(text: str, projects: list[dict]) -> str:
+    """Append the URL of the project named earliest in ``text`` when it has no link.
+
+    Titles match case-insensitively; at the same position the longest title
+    wins. Text that already contains an http(s) URL, or names no project,
+    comes back unchanged.
+    """
+    if _URL_RE.search(text):
+        return text
+    lowered = text.lower()
+    best: tuple[int, int, str] | None = None
+    for project in projects:
+        title = str(project.get("title", "")).strip().lower()
+        url = project.get("url")
+        if not title or not url:
+            continue
+        position = lowered.find(title)
+        if position < 0:
+            continue
+        candidate = (position, -len(title), str(url))
+        if best is None or candidate < best:
+            best = candidate
+    return text if best is None else f"{text} {best[2]}"
+
+
 class ChatRequest:
     """Validated conversation request — parse/validate/sanitize boundary.
 
@@ -1068,6 +1174,11 @@ class ChatReply:
         results are never kept.
     tools_enabled : bool
         Whether the agent offered tools (the log carries call counts only then).
+    length_capped : bool
+        True when the answer was cut by the length cap: generation was stopped
+        and ``stop_reason`` is ``"length_cap"``. ``output_tokens`` then holds
+        the stream snapshot's count (the ``message_start`` placeholder, not a
+        final figure); input and cache counts are real.
     """
 
     text: str
@@ -1080,6 +1191,7 @@ class ChatReply:
     model_calls: int = 1
     tool_calls: tuple[dict[str, Any], ...] = ()
     tools_enabled: bool = False
+    length_capped: bool = False
 
 
 _USAGE_FIELDS = (
@@ -1110,6 +1222,15 @@ def _assistant_blocks(blocks: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
+@dataclass(frozen=True)
+class _CappedCall:
+    """A model call stopped by the length cap: text so far plus snapshot usage."""
+
+    text: str
+    model: str | None
+    usage: dict[str, int]
+
+
 def _usage_count(usage: Any, name: str) -> int:
     """Read a token count from a usage object; missing or None counts as 0."""
     value = getattr(usage, name, None)
@@ -1137,8 +1258,14 @@ class ChatAgent:
         existed. When True the ``query_projects`` tool is offered and its calls
         are run here (see :meth:`respond`).
     knowledge_base : dict | None
-        Source of the tool's projects and tool vocabulary; None loads the
-        bundled knowledge base. Unused unless ``tools_enabled``.
+        Source of the tool's projects and tool vocabulary (and of the project
+        links the length cap appends); None loads the bundled knowledge base.
+        Unused unless ``tools_enabled`` or ``length_cap_enabled``.
+    length_cap_enabled : bool
+        When False (default) every model call is ``messages.create``, exactly
+        as before. When True each call streams (``messages.stream``) and is
+        stopped as soon as a non-list answer passes ``LENGTH_CAP_WORDS``; the
+        answer is then trimmed and the reply is final (see :meth:`respond`).
     """
 
     def __init__(
@@ -1151,6 +1278,7 @@ class ChatAgent:
         cache_system_prompt: bool = True,
         tools_enabled: bool = False,
         knowledge_base: dict | None = None,
+        length_cap_enabled: bool = False,
     ) -> None:
         self._client = client
         self._system_prompt = system_prompt
@@ -1158,12 +1286,14 @@ class ChatAgent:
         self._max_tokens = max_tokens
         self._cache_system_prompt = cache_system_prompt
         self._tools_enabled = tools_enabled
+        self._length_cap_enabled = length_cap_enabled
         self._projects: list[dict] = []
         self._tool_names: list[str] = []
         self._tools: list[dict[str, Any]] = []
-        if tools_enabled:
+        if tools_enabled or length_cap_enabled:
             kb = knowledge_base if knowledge_base is not None else load_knowledge_base()
             self._projects = kb["projects"]
+        if tools_enabled:
             self._tool_names = build_tool_vocabulary(kb)
             self._tools = [build_query_projects_tool(self._projects)]
 
@@ -1178,6 +1308,51 @@ class ChatAgent:
                 "cache_control": dict(SYSTEM_CACHE_CONTROL),
             }
         ]
+
+    def _call_model(self, arguments: dict[str, Any]) -> Any:
+        """One model call; returns the response, or a ``_CappedCall`` on early stop.
+
+        Cap off: ``messages.create``. Cap on: ``messages.stream`` with the same
+        keyword arguments, read as text arrives. If ``should_stop`` never fires
+        the stream's final message is returned as ``create`` would have. If it
+        fires, the stream context is left at once (closing the connection ends
+        generation) and the text so far, with the snapshot's usage, is returned.
+        """
+        try:
+            if not self._length_cap_enabled:
+                return self._client.messages.create(**arguments)
+            text = ""
+            with self._client.messages.stream(**arguments) as stream:
+                for chunk in stream.text_stream:
+                    text += chunk
+                    if should_stop(text):
+                        snapshot = stream.current_message_snapshot
+                        usage = getattr(snapshot, "usage", None)
+                        return _CappedCall(
+                            text=text,
+                            model=getattr(snapshot, "model", None),
+                            usage={name: _usage_count(usage, name) for name in _USAGE_FIELDS},
+                        )
+                return stream.get_final_message()
+        except anthropic.APIError as exc:
+            raise ApiError(str(exc)) from exc
+
+    def _capped_reply(
+        self, capped: "_CappedCall", totals: Mapping[str, int], model_calls: int = 1, **extra: Any
+    ) -> "ChatReply":
+        """The final reply for an early-stopped call (no further model calls)."""
+        return ChatReply(
+            text=append_missing_link(trim_to_cap(capped.text), self._projects),
+            model=capped.model or self._model,
+            stop_reason=LENGTH_CAP_STOP_REASON,
+            input_tokens=totals["input_tokens"],
+            output_tokens=totals["output_tokens"],
+            cache_read_input_tokens=totals["cache_read_input_tokens"],
+            cache_creation_input_tokens=totals["cache_creation_input_tokens"],
+            model_calls=model_calls,
+            length_capped=True,
+            **extra,
+        )
 
     def respond(self, request: ChatRequest) -> "ChatReply":
         """Send messages to Claude, return the reply text with usage metadata.
@@ -1209,15 +1384,16 @@ class ChatAgent:
         """
         if self._tools_enabled:
             return self._respond_with_tools(request)
-        try:
-            response = self._client.messages.create(
-                model=self._model,
-                max_tokens=self._max_tokens,
-                system=self._system_argument(),
-                messages=request.messages,
-            )
-        except anthropic.APIError as exc:
-            raise ApiError(str(exc)) from exc
+        response = self._call_model(
+            {
+                "model": self._model,
+                "max_tokens": self._max_tokens,
+                "system": self._system_argument(),
+                "messages": request.messages,
+            }
+        )
+        if isinstance(response, _CappedCall):
+            return self._capped_reply(response, response.usage)
 
         # Filter for TextBlock — future-proof against ToolUseBlock
         for block in response.content:
@@ -1255,10 +1431,17 @@ class ChatAgent:
             }
             if final_call:
                 arguments["tool_choice"] = {"type": "none"}
-            try:
-                response = self._client.messages.create(**arguments)
-            except anthropic.APIError as exc:
-                raise ApiError(str(exc)) from exc
+            response = self._call_model(arguments)
+            if isinstance(response, _CappedCall):
+                for name in _USAGE_FIELDS:
+                    totals[name] += response.usage[name]
+                return self._capped_reply(
+                    response,
+                    totals,
+                    call_number + 1,
+                    tool_calls=tuple(tool_calls),
+                    tools_enabled=True,
+                )
             usage = getattr(response, "usage", None)
             for name in _USAGE_FIELDS:
                 totals[name] += _usage_count(usage, name)
@@ -1346,6 +1529,7 @@ def create_default_agent() -> ChatAgent:
         client=anthropic.Anthropic(),
         system_prompt=build_system_prompt(),
         tools_enabled=tools_enabled_from_env(),
+        length_cap_enabled=length_cap_enabled_from_env(),
     )
 
 
@@ -1449,6 +1633,7 @@ def build_chat_log(
             cache_read_input_tokens=reply.cache_read_input_tokens,
             cache_creation_input_tokens=reply.cache_creation_input_tokens,
             answer_chars=len(reply.text),
+            length_capped=reply.length_capped,
         )
         if reply.tools_enabled:
             record.update(model_calls=reply.model_calls, tool_calls=len(reply.tool_calls))
