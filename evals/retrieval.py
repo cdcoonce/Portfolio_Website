@@ -3,7 +3,7 @@
 The production agent stuffs every project into one system prompt. This module
 builds the alternative for an A/B comparison, in production's section order: a
 stable prefix (bio, skills, a one-line catalogue of all projects, optionally the
-Technology Index, testimonials) plus a per-question suffix (the top-k projects,
+Technology Index, the Project Index, testimonials) plus a per-question suffix (the top-k projects,
 then the production instructions last). All text comes from the production prompt
 builder, so the instructions and each project's rendering are byte-identical to
 the stuffing arm. Pure standard library; nothing here calls an API.
@@ -33,6 +33,7 @@ STOPWORDS: frozenset[str] = frozenset(
 
 _PROJECTS_MARKER = "\n\n## Projects ("
 _INDEX_MARKER = "\n\n## Technology Index\n"
+_PROJECT_INDEX_MARKER = "\n\n## Project Index\n"
 _TESTIMONIALS_MARKER = "\n\n## Testimonials from Colleagues\n"
 _INSTRUCTIONS_MARKER = "\n\n## Instructions\n"
 _STUB_PERSON = {"name": "", "title": "", "bio": ""}
@@ -230,6 +231,7 @@ def _stable_sections(lambda_module: Any, knowledge_base: dict) -> dict[str, str]
     for name, marker in (
         ("projects", _PROJECTS_MARKER),
         ("index", _INDEX_MARKER),
+        ("project_index", _PROJECT_INDEX_MARKER),
         ("testimonials", _TESTIMONIALS_MARKER),
         ("instructions", _INSTRUCTIONS_MARKER),
     ):
@@ -237,12 +239,17 @@ def _stable_sections(lambda_module: Any, knowledge_base: dict) -> dict[str, str]
             raise ValueError(f"production prompt heading not found once: {marker.strip()!r}")
         positions[name] = prompt.index(marker)
     if not (
-        positions["projects"] < positions["index"] < positions["testimonials"] < positions["instructions"]
+        positions["projects"]
+        < positions["index"]
+        < positions["project_index"]
+        < positions["testimonials"]
+        < positions["instructions"]
     ):
         raise ValueError("production prompt sections are not in the expected order")
     return {
         "head": prompt[: positions["projects"]],
-        "index": prompt[positions["index"] + 2 : positions["testimonials"]],
+        "index": prompt[positions["index"] + 2 : positions["project_index"]],
+        "project_index": prompt[positions["project_index"] + 2 : positions["testimonials"]],
         "testimonials": prompt[positions["testimonials"] + 2 : positions["instructions"]],
         "instructions": prompt[positions["instructions"] + 2 :],
     }
@@ -292,7 +299,7 @@ def build_rag_prompt(
         ``(stable_prefix, retrieved_suffix)``; the full prompt is
         ``prefix + "\n\n" + suffix``, in production's section order: bio, skills,
         project catalogue (where production lists the projects), optional
-        Technology Index, testimonials, then ``## Retrieved Projects`` and
+        Technology Index, the Project Index (both arms), testimonials, then ``## Retrieved Projects`` and
         ``## Instructions`` last. The prefix does not depend on the question;
         the suffix is the ``## Retrieved Projects`` section plus the instructions.
 
@@ -308,6 +315,7 @@ def build_rag_prompt(
     parts = [sections["head"], _catalogue(knowledge_base)]
     if include_index:
         parts.append(sections["index"])
+    parts.append(sections["project_index"])
     parts.append(sections["testimonials"])
     prefix = "\n\n".join(parts)
     documents = [index.by_id(doc_id).text for doc_id in index.top_ids(messages, top_k)]

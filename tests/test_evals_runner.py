@@ -809,10 +809,12 @@ class TestArmValidation:
 
 
 class TestStuffingArmUnchanged:
-    # sha256 of the outgoing request, captured on the code before the RAG arm existed.
+    # sha256 of the outgoing request. Originally captured before the RAG arm existed;
+    # re-pinned on purpose when the production prompt gained the Project Index, the
+    # per-project Status line, more indexed tools and the generalised index sentence.
     BASELINE = {
-        True: "5954bcf0c66df474a622beb9b8f0d4fa7803132a8201fa5b5cee9c6adf93b145",
-        False: "d0bbc0eff20c82d752861d48ce54c16cd1b8563934f81f9fc5dd2d550c6ad633",
+        True: "c6191f2c3b3bbe9470c09d49dfdcf54f0fb749a5a4421776c8e1a2897e75c15e",
+        False: "fc753582c320f58b80492c39c206b2681f3f14e876dad123067848fb8f51a4c1",
     }
 
     @pytest.mark.parametrize("cache", [True, False])
@@ -869,6 +871,12 @@ class TestRagArm:
     def test_rag_prefix_has_no_technology_index(self):
         agent, _ = self.run("rag")
         assert "## Technology Index" not in agent.calls[0]["system"][0]["text"]
+
+    @pytest.mark.parametrize("arm", ["rag", "rag-index"])
+    def test_both_rag_arms_carry_the_project_index_in_the_prefix(self, arm):
+        agent, _ = self.run(arm)
+        assert "## Project Index" in agent.calls[0]["system"][0]["text"]
+        assert "## Project Index" not in agent.calls[0]["system"][1]["text"]
 
     def test_prefix_is_identical_across_questions_so_it_can_be_cached(self):
         agent = agent_saying()
