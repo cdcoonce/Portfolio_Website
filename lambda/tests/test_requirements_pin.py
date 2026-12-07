@@ -30,3 +30,25 @@ def test_every_lambda_requirement_is_an_exact_pin_matching_the_lockfile():
     assert "anthropic" in pins
     for package, version in pins.items():
         assert version == locked_version(package)
+
+
+def third_party_imports() -> set[str]:
+    import ast
+    import sys
+
+    tree = ast.parse((REPO_ROOT / "lambda" / "lambda_function.py").read_text())
+    names = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(alias.name.split(".")[0] for alias in node.names)
+        elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
+            names.add(node.module.split(".")[0])
+    return {name for name in names if name not in sys.stdlib_module_names}
+
+
+def test_every_third_party_import_of_the_lambda_is_pinned():
+    # A package the handler imports directly must not float with the SDK's
+    # transitive resolution at packaging time (httpx did, 2026-12-07).
+    imports = third_party_imports()
+    assert {"anthropic", "httpx"} <= imports
+    assert imports <= set(required_pins())
