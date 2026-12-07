@@ -251,6 +251,24 @@ class TestNewChecks:
             "fact-employer", "must_include_url",
         )
 
+    def test_max_words_loads(self, repo):
+        case = make_case(checks={"must_include": ["a"], "max_words": 170})
+        assert load(repo, [case])[0].max_words == 170
+
+    def test_max_words_defaults_to_none(self, repo):
+        assert load(repo, [make_case()])[0].max_words is None
+
+    @pytest.mark.parametrize("bad", [0, -1, 2.5, "3", True, None])
+    def test_bad_max_words_rejected_naming_case(self, repo, bad):
+        expect_error(
+            repo, [make_case(checks={"must_include": ["a"], "max_words": bad})],
+            "fact-employer", "max_words",
+        )
+
+    def test_max_words_alone_counts_as_a_check(self, repo):
+        case = make_case(checks={"max_words": 150})
+        assert load(repo, [case])[0].has_deterministic_checks
+
     def test_max_sentences_alone_counts_as_a_check(self, repo):
         case = make_case(checks={"max_sentences": 3})
         assert load(repo, [case])[0].has_deterministic_checks

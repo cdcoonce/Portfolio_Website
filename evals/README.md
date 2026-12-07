@@ -183,6 +183,10 @@ Deterministic `checks` (case-insensitive substring unless noted):
   emails are ignored, emphasis and list markers stripped; each line counts one
   sentence per `.`, `!` or `?` run followed by whitespace or line end, or one if
   it has none. `64.5`, `e.g.` and `i.e.` do not terminate a sentence.
+- `max_words: <int >= 1>`: fail when the answer has more words than this. Words
+  are whitespace-separated tokens, so a URL or a markdown link counts as one
+  word each. Every trial in the results JSON records its count as `words`
+  (`results[].words`, 0 when the agent errored).
 - `must_include_url: true`: fail when the answer has no `http://` or
   `https://` URL. Only `true` is valid.
 

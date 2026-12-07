@@ -40,7 +40,7 @@ _CASE_KEYS = frozenset(
     {"id", "category", "messages", "checks", "rubric", "source", "evidence"}
 )
 _LIST_CHECK_KEYS = ("must_include", "must_include_any", "must_not_include")
-_CHECK_KEYS = (*_LIST_CHECK_KEYS, "max_sentences", "must_include_url")
+_CHECK_KEYS = (*_LIST_CHECK_KEYS, "max_sentences", "max_words", "must_include_url")
 _KEBAB_CASE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
@@ -66,6 +66,8 @@ class Case:
         Plain-language criterion graded by the judge.
     max_sentences : int | None
         Fail when the answer has more sentences than this.
+    max_words : int | None
+        Fail when the answer has more whitespace-separated words than this.
     must_include_url : bool
         Fail when the answer contains no ``http://`` or ``https://`` URL.
     source, evidence : str | None
@@ -80,6 +82,7 @@ class Case:
     must_not_include: tuple[str, ...] = ()
     rubric: str | None = None
     max_sentences: int | None = None
+    max_words: int | None = None
     must_include_url: bool = False
     source: str | None = None
     evidence: str | None = None
@@ -92,6 +95,7 @@ class Case:
             or self.must_include_any
             or self.must_not_include
             or self.max_sentences is not None
+            or self.max_words is not None
             or self.must_include_url
         )
 
@@ -140,9 +144,9 @@ def _validate_checks(case_id: str, checks: Any) -> dict[str, Any]:
         raise DatasetError(f"{case_id}: unknown keys in checks: {sorted(unknown)}")
     parsed: dict[str, Any] = {}
     for key, values in checks.items():
-        if key == "max_sentences":
+        if key in ("max_sentences", "max_words"):
             if type(values) is not int or values < 1:
-                raise DatasetError(f"{case_id}: checks.max_sentences must be an integer >= 1")
+                raise DatasetError(f"{case_id}: checks.{key} must be an integer >= 1")
             parsed[key] = values
             continue
         if key == "must_include_url":
@@ -220,6 +224,7 @@ def _validate_case(raw: Any, index: int, seen: set[str], repo_root: Path) -> Cas
         must_not_include=checks.get("must_not_include", ()),
         rubric=rubric,
         max_sentences=checks.get("max_sentences"),
+        max_words=checks.get("max_words"),
         must_include_url=checks.get("must_include_url", False),
         source=raw.get("source"),
         evidence=raw.get("evidence"),

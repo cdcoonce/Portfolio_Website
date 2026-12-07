@@ -365,6 +365,31 @@ class TestNewChecksInRunner:
         )
         assert only(run)["status"] == "pass"
 
+    def test_max_words_fails_a_long_answer(self):
+        run = evaluate(
+            [make_case(must_include=(), max_words=3)],
+            agent=agent_saying("one two three four"),
+        )
+        assert only(run)["status"] == "fail"
+        assert only(run)["deterministic_failures"] == ["too many words: 4 (limit 3)"]
+
+    def test_max_words_passes_a_short_answer(self):
+        run = evaluate(
+            [make_case(must_include=(), max_words=4)],
+            agent=agent_saying("one two three four"),
+        )
+        assert only(run)["status"] == "pass"
+
+    def test_words_recorded_per_trial(self):
+        run = evaluate([make_case()], agent=agent_saying("one two three four five"))
+        assert only(run)["words"] == 5
+
+    def test_words_is_zero_when_the_agent_errors(self):
+        agent = FakeClient(lambda kwargs: RuntimeError("boom"))
+        run = evaluate([make_case()], agent=agent)
+        assert only(run)["status"] == "error"
+        assert only(run)["words"] == 0
+
     def test_must_include_url_fails_without_url(self):
         run = evaluate([make_case(must_include=(), must_include_url=True)])
         assert only(run)["status"] == "fail"
