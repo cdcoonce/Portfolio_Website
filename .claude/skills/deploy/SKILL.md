@@ -31,7 +31,7 @@ Rebuild and deploy the portfolio chat agent Lambda function to AWS.
 ### Step 1: Rebuild Knowledge Base
 
 ```bash
-python scripts/build_knowledge_base.py
+uv run python scripts/build_knowledge_base.py
 ```
 
 Verify output shows expected project count and no errors.
@@ -41,14 +41,15 @@ Verify output shows expected project count and no errors.
 ```bash
 cd lambda
 rm -rf package/ deployment.zip
-pip install -r requirements.txt -t package/ \
-  --platform manylinux2014_x86_64 \
-  --only-binary=:all: \
-  --implementation cp \
-  --python-version 3.12
+uv pip install -r requirements.txt --target package \
+  --python-platform x86_64-manylinux2014 \
+  --python-version 3.12 \
+  --only-binary :all:
 ```
 
-The `--platform` and `--only-binary` flags ensure compiled extensions are built for Amazon Linux, not macOS.
+The `--python-platform` and `--only-binary` flags ensure compiled extensions are built for Amazon Linux, not macOS.
+
+`requirements.txt` pins the `anthropic` SDK to the version in `uv.lock`, which is the version the tests and evals run on. To upgrade, change both together and run `make eval` before deploying. `lambda/tests/test_requirements_pin.py` fails if they drift.
 
 ### Step 3: Package Deployment Zip
 
@@ -62,7 +63,11 @@ cd package && zip -r ../deployment.zip . && cd ..
 ```bash
 aws lambda update-function-code \
   --function-name portfolio-chat-agent \
+  --region us-west-1 \
   --zip-file fileb://lambda/deployment.zip
+aws lambda wait function-updated \
+  --function-name portfolio-chat-agent \
+  --region us-west-1
 ```
 
 Run this from the repository root so the `fileb://` path resolves correctly.
