@@ -15,6 +15,17 @@ from evals.graders import grade_deterministic, judge_answer
 
 KNOWLEDGE_BASE_PATH = REPO_ROOT / "lambda" / "knowledge_base.json"
 STATUSES = ("pass", "fail", "error", "skipped")
+CONTROLS: tuple[str, ...] = ("no-kb", "no-instructions")
+TRUNCATED_FAILURE = "answer truncated at max_tokens"
+_INSTRUCTIONS_HEADING = "## Instructions"
+# The smallest knowledge base ``build_system_prompt`` accepts: person needs
+# name, title and bio; every other section is read with ``.get`` or iterated.
+_EMPTY_KNOWLEDGE_BASE: dict[str, Any] = {
+    "person": {"name": "", "title": "", "bio": ""},
+    "skills": [],
+    "projects": [],
+    "testimonials": [],
+}
 
 
 def load_lambda_function() -> Any:
@@ -25,6 +36,38 @@ def load_lambda_function() -> Any:
     import lambda_function
 
     return lambda_function
+
+
+def build_agent_prompt(lambda_module: Any, control: str | None = None) -> str:
+    """Build the agent's system prompt, optionally degraded for a control run.
+
+    Parameters
+    ----------
+    lambda_module : module
+        The production ``lambda_function`` module.
+    control : str | None
+        ``None`` for the production prompt; ``"no-kb"`` builds it from an
+        emptied knowledge base (instructions intact); ``"no-instructions"``
+        removes everything from the ``## Instructions`` heading onward.
+
+    Returns
+    -------
+    str
+        The system prompt.
+
+    Raises
+    ------
+    ValueError
+        If ``control`` is not one of :data:`CONTROLS`.
+    """
+    if control is not None and control not in CONTROLS:
+        raise ValueError(f"unknown control {control!r}; expected one of {list(CONTROLS)}")
+    if control == "no-kb":
+        return lambda_module.build_system_prompt(_EMPTY_KNOWLEDGE_BASE)
+    prompt = lambda_module.build_system_prompt(lambda_module.load_knowledge_base())
+    if control == "no-instructions":
+        return prompt[: prompt.index(_INSTRUCTIONS_HEADING)].rstrip() + "\n"
+    return prompt
 
 
 @dataclass(frozen=True)
@@ -138,7 +181,11 @@ def run_case(
         must_include=case.must_include,
         must_include_any=case.must_include_any,
         must_not_include=case.must_not_include,
+        max_sentences=case.max_sentences,
+        must_include_url=case.must_include_url,
     )
+    if result.stop_reason == "max_tokens":
+        result.deterministic_failures.append(TRUNCATED_FAILURE)
     if result.deterministic_failures:
         result.status = "fail"
         return result
@@ -202,6 +249,7 @@ def run_evaluation(
     judge_model: str,
     use_judge: bool = True,
     trials: int = 1,
+    control: str | None = None,
 ) -> dict[str, Any]:
     """Run cases sequentially through the production agent and grade them.
 
@@ -217,6 +265,9 @@ def run_evaluation(
         When False, rubrics are ignored and rubric-only cases are skipped.
     trials : int
         Times each case is run.
+    control : str | None
+        ``None`` for a normal run, or one of :data:`CONTROLS` to swap in a
+        degraded system prompt (see :func:`build_agent_prompt`).
 
     Returns
     -------
@@ -225,11 +276,11 @@ def run_evaluation(
         category and token totals.
     """
     lambda_module = load_lambda_function()
-    knowledge_base = lambda_module.load_knowledge_base()
+    system_prompt = build_agent_prompt(lambda_module, control)
     recorder = RecordingClient(agent_client)
     agent = lambda_module.ChatAgent(
         client=recorder,
-        system_prompt=lambda_module.build_system_prompt(knowledge_base),
+        system_prompt=system_prompt,
     )
     results = [
         run_case(
@@ -253,6 +304,7 @@ def run_evaluation(
         "judge_model": judge_model if use_judge else None,
         "knowledge_base_sha256": hashlib.sha256(KNOWLEDGE_BASE_PATH.read_bytes()).hexdigest(),
         "trials": trials,
+        "control": control,
         "totals_by_category": by_category,
         "token_totals": tokens,
         "results": [asdict(r) for r in results],
@@ -276,18 +328,41 @@ def write_results(run: dict[str, Any], results_dir: Path) -> Path:
     return path
 
 
+def _case_outcomes(run: dict[str, Any]) -> dict[str, list[dict[str, Any]]]:
+    outcomes: dict[str, list[dict[str, Any]]] = {}
+    for result in run["results"]:
+        if result["status"] != "skipped":
+            outcomes.setdefault(result["id"], []).append(result)
+    return outcomes
+
+
+def _reasons(result: dict[str, Any]) -> list[str]:
+    return result["deterministic_failures"] + [
+        r for r in (result["judge_reason"], result["error"]) if r
+    ]
+
+
 def format_summary(run: dict[str, Any]) -> str:
-    """Render a console summary by category, followed by each non-pass."""
+    """Render a console summary by category, then each case that did not pass.
+
+    Per category the ``passed`` column is passed case-trials over graded
+    case-trials (skipped excluded). Each case that did not pass every trial is
+    listed as ``<id> k/N`` (``k`` trials passed of ``N`` run), labelled
+    ``flaky`` when ``0 < k < N``, with the distinct failure reasons seen.
+    """
     lines = [
         f"agent={run['agent_model']} judge={run['judge_model']} "
-        f"git={run['git_sha']} trials={run['trials']}",
-        f"{'category':<14}{'pass':>6}{'fail':>6}{'error':>7}{'skipped':>9}",
+        f"git={run['git_sha']} trials={run['trials']} "
+        f"control={run.get('control') or 'none'}",
+        f"{'category':<14}{'passed':>9}{'pass':>6}{'fail':>6}{'error':>7}{'skipped':>9}",
     ]
     for category, counts in run["totals_by_category"].items():
         if sum(counts.values()):
+            graded = counts["pass"] + counts["fail"] + counts["error"]
+            passed = f"{counts['pass']}/{graded}"
             lines.append(
-                f"{category:<14}{counts['pass']:>6}{counts['fail']:>6}"
-                f"{counts['error']:>7}{counts['skipped']:>9}"
+                f"{category:<14}{passed:>9}{counts['pass']:>6}"
+                f"{counts['fail']:>6}{counts['error']:>7}{counts['skipped']:>9}"
             )
     lines.append(f"overall pass rate: {overall_pass_rate(run):.1%}")
     tokens = run["token_totals"]
@@ -295,13 +370,11 @@ def format_summary(run: dict[str, Any]) -> str:
         f"tokens: agent in={tokens['input_tokens']} out={tokens['output_tokens']}; "
         f"judge in={tokens['judge_input_tokens']} out={tokens['judge_output_tokens']}"
     )
-    for result in run["results"]:
-        if result["status"] in {"fail", "error"}:
-            reasons = result["deterministic_failures"] + [
-                r for r in (result["judge_reason"], result["error"]) if r
-            ]
-            lines.append(
-                f"{result['status'].upper()} {result['id']} (trial {result['trial']}): "
-                + "; ".join(reasons)
-            )
+    for case_id, trials in _case_outcomes(run).items():
+        passed = sum(t["status"] == "pass" for t in trials)
+        if passed == len(trials):
+            continue
+        label = " flaky" if passed else ""
+        reasons = list(dict.fromkeys(r for t in trials if t["status"] != "pass" for r in _reasons(t)))
+        lines.append(f"{case_id} {passed}/{run['trials']}{label}: " + "; ".join(reasons))
     return "\n".join(lines)

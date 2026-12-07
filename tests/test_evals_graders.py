@@ -9,6 +9,7 @@ from evals.graders import (
     DEFAULT_JUDGE_MODEL,
     JudgeError,
     build_judge_request,
+    count_sentences,
     grade_deterministic,
     judge_answer,
 )
@@ -48,6 +49,64 @@ class TestMustIncludeAny:
 
     def test_empty_list_is_not_checked(self):
         assert grade("anything", must_include_any=[]) == []
+
+
+class TestCountSentences:
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("", 0),
+            ("   \n\n  ", 0),
+            ("Visit https://www.example.com/a.b.c for more", 1),
+            ("Mail charles.coonce@example.co.uk today", 1),
+            ("It improved by 64.5% overall.", 1),
+            ("Use tools, e.g. dbt and Dagster.", 1),
+            ("Use tools, i.e. dbt. Then stop.", 2),
+            ("Yes! He works at Clearway.", 2),
+            ("- dbt\n- Dagster\n- Snowflake", 3),
+            ("* dbt\n1. Dagster\n2. Snowflake", 3),
+            ("**Bold sentence.** Another one?", 2),
+            ("First paragraph.\n\nSecond paragraph.", 2),
+            ("Really?! Yes... fine.", 3),
+            ("`code.here` is a thing.", 1),
+            ("https://example.com/only", 0),
+            ("charles@example.com", 0),
+        ],
+    )
+    def test_counts_sentences(self, text, expected):
+        assert count_sentences(text) == expected
+
+    def test_blank_line_between_paragraphs_adds_nothing(self):
+        assert count_sentences("One.\n\n\nTwo.") == count_sentences("One.\nTwo.") == 2
+
+
+class TestMaxSentences:
+    def test_passes_at_the_limit(self):
+        assert grade("One. Two. Three.", max_sentences=3) == []
+
+    def test_fails_over_the_limit_naming_both_numbers(self):
+        failures = grade("One. Two. Three. Four.", max_sentences=3)
+        assert len(failures) == 1
+        assert "4" in failures[0] and "3" in failures[0]
+
+    def test_unset_is_not_checked(self):
+        assert grade("One. Two. Three. Four. Five.") == []
+
+
+class TestMustIncludeUrl:
+    def test_passes_with_https_url(self):
+        assert grade("See https://example.com", must_include_url=True) == []
+
+    def test_passes_with_http_url(self):
+        assert grade("See http://example.com", must_include_url=True) == []
+
+    def test_fails_without_url(self):
+        failures = grade("See example.com", must_include_url=True)
+        assert len(failures) == 1
+        assert "URL" in failures[0]
+
+    def test_false_is_not_checked(self):
+        assert grade("no link", must_include_url=False) == []
 
 
 class TestMustNotInclude:

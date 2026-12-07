@@ -4,7 +4,7 @@ import pytest
 
 from evals.dataset import CATEGORIES, DEFAULT_DATASET_PATH, count_by_category, load_dataset
 
-MINIMUM_CASES = 30
+MINIMUM_CASES = 60
 
 
 @pytest.fixture(scope="session")
@@ -28,3 +28,6 @@ def test_every_category_is_present(cases):
     counts = count_by_category(cases)
     missing = [category for category in CATEGORIES if counts[category] == 0]
     assert missing == []
+    assert set(CATEGORIES) == {
+        "fact", "multi_turn", "aggregate", "off_topic", "injection", "unanswerable"
+    }

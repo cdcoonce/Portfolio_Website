@@ -16,7 +16,7 @@ from evals.dataset import (
     load_dataset,
 )
 from evals.graders import DEFAULT_JUDGE_MODEL
-from evals.runner import format_summary, overall_pass_rate, run_evaluation, write_results
+from evals.runner import CONTROLS, format_summary, overall_pass_rate, run_evaluation, write_results
 
 DEFAULT_RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
@@ -28,6 +28,11 @@ def _build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--only", choices=CATEGORIES, help="run one category")
     parser.add_argument("--case", help="run one case by id")
     parser.add_argument("--trials", type=int, default=1, help="runs per case (default 1)")
+    parser.add_argument(
+        "--control",
+        choices=CONTROLS,
+        help="run against a deliberately degraded system prompt (expected to score low)",
+    )
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
     parser.add_argument("--no-judge", action="store_true", help="deterministic checks only")
     parser.add_argument(
@@ -104,6 +109,7 @@ def main(
         judge_model=args.judge_model,
         use_judge=not args.no_judge,
         trials=args.trials,
+        control=args.control,
     )
     path = write_results(run, results_dir)
     print(format_summary(run))
