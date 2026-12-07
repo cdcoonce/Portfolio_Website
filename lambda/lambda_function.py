@@ -4,10 +4,14 @@ Receives user messages via POST, sends them to Claude Haiku with
 portfolio context, and returns the response.
 """
 
+import ipaddress
 import json
 import logging
+import math
 import re
 import time
+from collections import OrderedDict, deque
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -18,6 +22,12 @@ logger.setLevel(logging.INFO)
 import anthropic
 
 MAX_MESSAGE_LENGTH = 1000
+MAX_ASSISTANT_MESSAGE_LENGTH = 8_000
+MAX_BODY_BYTES = 65_536
+MAX_HISTORY_MESSAGES = 10
+RATE_LIMIT_PER_CLIENT = 30
+RATE_LIMIT_GLOBAL = 120
+RATE_LIMIT_WINDOW_SECONDS = 3600
 LOGGED_QUESTION_LENGTH = 1000
 # Default 5-minute TTL (no "ttl" key); the 1-hour option doubles the write cost.
 SYSTEM_CACHE_CONTROL = {"type": "ephemeral"}
@@ -303,43 +313,248 @@ class ChatRequest:
         RequestError
             If the body is missing, not valid JSON, or messages are invalid.
         """
-        if not body:
+        if body is None or body == "":
             raise RequestError("Request body is empty")
+        if not isinstance(body, str):
+            raise RequestError("Request body must be text")
+        if len(body.encode("utf-8")) > MAX_BODY_BYTES:
+            raise RequestError("Request body too large")
         try:
             data = json.loads(body)
-        except json.JSONDecodeError as exc:
+        except (json.JSONDecodeError, ValueError, RecursionError) as exc:
             raise RequestError("Invalid JSON in request body") from exc
+        if not isinstance(data, dict):
+            raise RequestError("Request body must be a JSON object")
 
         if "messages" in data:
-            messages = data["messages"]
-            if not isinstance(messages, list) or not messages:
-                raise RequestError("Messages must be a non-empty array")
-            last = messages[-1]
-            if last.get("role") != "user" or not last.get("content", "").strip():
-                raise RequestError("Last message must be a non-empty user message")
-            if len(last["content"]) > MAX_MESSAGE_LENGTH:
-                raise RequestError(
-                    f"Message too long (max {MAX_MESSAGE_LENGTH} characters)"
-                )
-            allowed_roles = {"user", "assistant"}
-            clean = []
-            for m in messages[-10:]:
-                if m.get("role") in allowed_roles and m.get("content"):
-                    clean.append({"role": m["role"], "content": m["content"]})
-            return ChatRequest(clean)
-        elif "message" in data:
-            message = data["message"].strip()
+            return ChatRequest(_validate_messages(data["messages"]))
+        if "message" in data:
+            message = data["message"]
+            if not isinstance(message, str):
+                raise RequestError("Message must be a string")
+            message = message.strip()
             if not message:
                 raise RequestError("Message is empty")
-            if len(message) > MAX_MESSAGE_LENGTH:
-                raise RequestError(
-                    f"Message too long (max {MAX_MESSAGE_LENGTH} characters)"
-                )
+            _check_length(message, MAX_MESSAGE_LENGTH)
+            _check_encodable(message)
             return ChatRequest([{"role": "user", "content": message}])
-        else:
-            raise RequestError(
-                "Missing 'message' or 'messages' key in request body"
-            )
+        raise RequestError("Missing 'message' or 'messages' key in request body")
+
+
+def _check_length(content: str, limit: int) -> None:
+    """Raise ``RequestError`` when ``content`` exceeds ``limit`` characters."""
+    if len(content) > limit:
+        raise RequestError(f"Message too long (max {limit} characters)")
+
+
+def _check_encodable(content: str) -> None:
+    """Raise ``RequestError`` when ``content`` cannot be encoded as UTF-8.
+
+    A lone surrogate (``\\ud800`` in JSON) decodes fine but fails later when the
+    request is serialized, so it is rejected here with fixed text.
+    """
+    try:
+        content.encode("utf-8", "strict")
+    except UnicodeEncodeError as exc:
+        raise RequestError("Message contains invalid characters") from exc
+
+
+def _validate_messages(messages: Any) -> list[dict[str, str]]:
+    """Validate every conversation entry, then trim to the recent history.
+
+    Parameters
+    ----------
+    messages : Any
+        The decoded ``messages`` value from the request body.
+
+    Returns
+    -------
+    list[dict[str, str]]
+        At most ``MAX_HISTORY_MESSAGES`` entries, starting with a user message.
+
+    Raises
+    ------
+    RequestError
+        If the list is empty or any entry is malformed, over its length cap,
+        or the last entry is not a user message.
+    """
+    if not isinstance(messages, list) or not messages:
+        raise RequestError("Messages must be a non-empty array")
+    clean: list[dict[str, str]] = []
+    for entry in messages:
+        if not isinstance(entry, dict):
+            raise RequestError("Each message must be an object")
+        role, content = entry.get("role"), entry.get("content")
+        if role not in ("user", "assistant"):
+            raise RequestError("Each message needs a role of user or assistant")
+        if not isinstance(content, str) or not content.strip():
+            raise RequestError("Each message needs non-empty text content")
+        _check_length(
+            content,
+            MAX_MESSAGE_LENGTH if role == "user" else MAX_ASSISTANT_MESSAGE_LENGTH,
+        )
+        _check_encodable(content)
+        clean.append({"role": role, "content": content})
+    if clean[-1]["role"] != "user":
+        raise RequestError("Last message must be a non-empty user message")
+    recent = clean[-MAX_HISTORY_MESSAGES:]
+    if recent[0]["role"] == "assistant":
+        recent = recent[1:]
+    return recent
+
+
+def client_key(source_ip: Any) -> str:
+    """Map a source IP to the key the rate limiter counts against.
+
+    IPv6 addresses collapse to their /64 network (one subscriber can rotate
+    through the whole prefix), IPv4-mapped IPv6 becomes the IPv4 address, and
+    anything missing, non-string, or unparseable becomes ``"unknown"``.
+
+    Parameters
+    ----------
+    source_ip : Any
+        The ``sourceIp`` value from the Lambda event.
+
+    Returns
+    -------
+    str
+        Opaque client key (held in memory only, never logged).
+    """
+    if not isinstance(source_ip, str):
+        return "unknown"
+    try:
+        address = ipaddress.ip_address(source_ip.strip())
+    except ValueError:
+        return "unknown"
+    if isinstance(address, ipaddress.IPv6Address):
+        if address.ipv4_mapped is not None:
+            return str(address.ipv4_mapped)
+        return str(ipaddress.ip_network(f"{address}/64", strict=False))
+    return str(address)
+
+
+@dataclass(frozen=True)
+class RateLimitDecision:
+    """Outcome of one rate-limit check.
+
+    Parameters
+    ----------
+    allowed : bool
+        Whether the request may proceed.
+    scope : str | None
+        ``"client"`` or ``"global"`` when denied, None when allowed.
+    retry_after_seconds : int
+        Whole seconds until the violated window frees a slot (0 when allowed).
+    """
+
+    allowed: bool
+    scope: str | None
+    retry_after_seconds: int
+
+
+class RateLimiter:
+    """In-memory sliding-window limiter with a per-client and a global window.
+
+    State lives in process memory, so it is per warm Lambda container and
+    resets on cold start. The effective global ceiling is therefore
+    ``global_limit`` x the number of concurrent containers, which makes the
+    function's reserved concurrency the other half of the control.
+
+    Parameters
+    ----------
+    per_client_limit : int
+        Allowed requests per client within the window.
+    global_limit : int
+        Allowed requests across all clients within the window.
+    window_seconds : int
+        Window length in seconds.
+    clock : Callable[[], float]
+        Monotonic time source (injectable for tests).
+    max_tracked_clients : int
+        Memory bound; beyond it the clients whose latest request is oldest
+        are evicted (their requests still count in the global window).
+    """
+
+    def __init__(
+        self,
+        *,
+        per_client_limit: int,
+        global_limit: int,
+        window_seconds: int,
+        clock: Callable[[], float] = time.monotonic,
+        max_tracked_clients: int = 10_000,
+    ) -> None:
+        self._per_client_limit = per_client_limit
+        self._global_limit = global_limit
+        self._window = window_seconds
+        self._clock = clock
+        self._max_tracked_clients = max_tracked_clients
+        self._global: deque[float] = deque()
+        # Ordered by most recent request: oldest-active client first.
+        self._clients: OrderedDict[str, deque[float]] = OrderedDict()
+
+    @property
+    def tracked_clients(self) -> int:
+        """Number of clients currently tracked."""
+        return len(self._clients)
+
+    def _prune(self, now: float) -> None:
+        cutoff = now - self._window
+        while self._global and self._global[0] <= cutoff:
+            self._global.popleft()
+        while self._clients:
+            oldest_client = next(iter(self._clients))
+            stamps = self._clients[oldest_client]
+            while stamps and stamps[0] <= cutoff:
+                stamps.popleft()
+            if stamps:
+                break
+            del self._clients[oldest_client]
+
+    def _trim_client(self, client_id: str, cutoff: float) -> deque[float] | None:
+        """Drop ``client_id``'s expired stamps; forget the client if none remain."""
+        stamps = self._clients.get(client_id)
+        if stamps is None:
+            return None
+        while stamps and stamps[0] <= cutoff:
+            stamps.popleft()
+        if not stamps:
+            del self._clients[client_id]
+            return None
+        return stamps
+
+    def _denied(self, scope: str, oldest: float, now: float) -> RateLimitDecision:
+        remaining = oldest + self._window - now
+        return RateLimitDecision(False, scope, max(1, math.ceil(remaining)))
+
+    def check(self, client_id: str) -> RateLimitDecision:
+        """Count a request for ``client_id`` if both windows have room.
+
+        Parameters
+        ----------
+        client_id : str
+            Opaque client key (held in memory only).
+
+        Returns
+        -------
+        RateLimitDecision
+            Allowed (recorded against both windows) or denied (nothing recorded).
+        """
+        now = self._clock()
+        self._prune(now)
+        stamps = self._trim_client(client_id, now - self._window)
+        if stamps is not None and len(stamps) >= self._per_client_limit:
+            return self._denied("client", stamps[0], now)
+        if len(self._global) >= self._global_limit:
+            return self._denied("global", self._global[0], now)
+        if stamps is None:
+            stamps = self._clients[client_id] = deque()
+        stamps.append(now)
+        self._clients.move_to_end(client_id)
+        self._global.append(now)
+        while len(self._clients) > self._max_tracked_clients:
+            self._clients.popitem(last=False)
+        return RateLimitDecision(True, None, 0)
 
 
 @dataclass(frozen=True)
@@ -502,7 +717,11 @@ def create_default_agent() -> ChatAgent:
     )
 
 
-def build_response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
+def build_response(
+    status_code: int,
+    body: dict[str, Any],
+    headers: dict[str, str] | None = None,
+) -> dict[str, Any]:
     """Build a Lambda Function URL response.
 
     CORS is handled by the AWS Lambda Function URL configuration,
@@ -515,6 +734,8 @@ def build_response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
         HTTP status code.
     body : dict[str, Any]
         Response body to serialize as JSON.
+    headers : dict[str, str] | None
+        Extra response headers (for example ``Retry-After``).
 
     Returns
     -------
@@ -525,6 +746,7 @@ def build_response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
         "statusCode": status_code,
         "headers": {
             "Content-Type": "application/json",
+            **(headers or {}),
         },
         "body": json.dumps(body),
     }
@@ -539,6 +761,7 @@ def build_chat_log(
     request: ChatRequest | None = None,
     reply: ChatReply | None = None,
     error: Exception | None = None,
+    rate_limit_scope: str | None = None,
 ) -> dict[str, Any]:
     """Build the structured log record for one chat request.
 
@@ -551,7 +774,7 @@ def build_chat_log(
         HTTP status code returned.
     outcome : str
         One of ``ok``, ``request_error``, ``empty_response``, ``api_error``,
-        ``internal_error``.
+        ``internal_error``, ``rate_limited``.
     latency_ms : int
         Wall time of the handler body in milliseconds.
     request_id : str | None
@@ -562,6 +785,8 @@ def build_chat_log(
         The model reply, on success.
     error : Exception | None
         The exception, on failure.
+    rate_limit_scope : str | None
+        ``"client"`` or ``"global"`` for a rate-limited request.
 
     Returns
     -------
@@ -575,6 +800,8 @@ def build_chat_log(
         "latency_ms": latency_ms,
         "request_id": request_id,
     }
+    if rate_limit_scope is not None:
+        record["rate_limit_scope"] = rate_limit_scope
     if request is not None:
         question = request.messages[-1]["content"]
         record["message_count"] = len(request.messages)
@@ -601,8 +828,14 @@ def build_chat_log(
 _default_agent: ChatAgent | None = None
 
 
+_default_limiter: RateLimiter | None = None
+
+
 def handler_with_agent(
-    event: dict, context: Any, agent: ChatAgent
+    event: dict,
+    context: Any,
+    agent: ChatAgent,
+    limiter: RateLimiter | None = None,
 ) -> dict[str, Any]:
     """Testable Lambda core — all dependencies injected.
 
@@ -614,6 +847,8 @@ def handler_with_agent(
         Lambda context object (``aws_request_id`` is logged if present).
     agent : ChatAgent
         Injected chat agent for LLM calls.
+    limiter : RateLimiter | None
+        Rate limiter applied to POST requests; None disables limiting.
 
     Returns
     -------
@@ -629,6 +864,29 @@ def handler_with_agent(
         return build_response(405, {"error": "Method not allowed"})
 
     started = time.perf_counter()
+    request_id = getattr(context, "aws_request_id", None)
+    if limiter is not None:
+        source_ip = event.get("requestContext", {}).get("http", {}).get("sourceIp")
+        decision = limiter.check(client_key(source_ip))
+        if not decision.allowed:
+            response = build_response(
+                429,
+                {"error": "Too many requests. Please try again later."},
+                headers={"Retry-After": str(decision.retry_after_seconds)},
+            )
+            try:
+                record = build_chat_log(
+                    status=429,
+                    outcome="rate_limited",
+                    latency_ms=int((time.perf_counter() - started) * 1000),
+                    request_id=request_id,
+                    rate_limit_scope=decision.scope,
+                )
+                logger.info(json.dumps(record, ensure_ascii=False))
+            except Exception:
+                logger.exception("chat log failed")
+            return response
+
     request: ChatRequest | None = None
     reply: ChatReply | None = None
     error: Exception | None = None
@@ -658,7 +916,7 @@ def handler_with_agent(
             status=response["statusCode"],
             outcome=outcome,
             latency_ms=int((time.perf_counter() - started) * 1000),
-            request_id=getattr(context, "aws_request_id", None),
+            request_id=request_id,
             request=request,
             reply=reply,
             error=error,
@@ -684,7 +942,13 @@ def handler(event: dict, context: Any) -> dict[str, Any]:
     dict[str, Any]
         Lambda Function URL response.
     """
-    global _default_agent
+    global _default_agent, _default_limiter
     if _default_agent is None:
         _default_agent = create_default_agent()
-    return handler_with_agent(event, context, _default_agent)
+    if _default_limiter is None:
+        _default_limiter = RateLimiter(
+            per_client_limit=RATE_LIMIT_PER_CLIENT,
+            global_limit=RATE_LIMIT_GLOBAL,
+            window_seconds=RATE_LIMIT_WINDOW_SECONDS,
+        )
+    return handler_with_agent(event, context, _default_agent, _default_limiter)

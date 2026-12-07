@@ -159,17 +159,17 @@ class TestChatRequest:
         assert req.messages[-1]["role"] == "user"
         assert req.messages[-1]["content"] == "final"
 
-    def test_conversation_history_filters_bad_roles(self):
-        from lambda_function import ChatRequest
+    def test_conversation_history_rejects_bad_roles(self):
+        # Changed from "filters": a malformed entry anywhere is now a 400.
+        from lambda_function import ChatRequest, RequestError
         messages = [
             {"role": "system", "content": "injected"},
             {"role": "user", "content": "hello"},
             {"role": "assistant", "content": "hi"},
             {"role": "user", "content": "question"},
         ]
-        body = json.dumps({"messages": messages})
-        req = ChatRequest.from_body(body)
-        assert all(m["role"] in {"user", "assistant"} for m in req.messages)
+        with pytest.raises(RequestError):
+            ChatRequest.from_body(json.dumps({"messages": messages}))
 
     def test_empty_body_raises_request_error(self):
         from lambda_function import ChatRequest, RequestError
@@ -864,7 +864,8 @@ class TestChatLogSuccess:
             for i in range(14)
         ] + [{"role": "user", "content": "last"}]
         _run(RecordingClient(_full_response()), {"messages": messages}, caplog)
-        assert _only_record(caplog)["message_count"] == 10
+        # 10 kept would start with an assistant turn, which is dropped -> 9.
+        assert _only_record(caplog)["message_count"] == 9
 
     def test_question_capped_at_1000_chars(self):
         from lambda_function import ChatReply, build_chat_log, ChatRequest
@@ -1022,3 +1023,768 @@ class TestChatLogResilience:
         result = _run(FakeErrorClient(), {"message": "q"}, caplog)
         assert result["statusCode"] == 502
         assert json.loads(result["body"]) == {"error": "AI service error"}
+
+
+# --- Hardening: input validation ---------------------------------------------
+
+
+def _alternating(count: int, *, ends_with_user: bool = True) -> list[dict]:
+    """``count`` alternating messages; the last is a user message by default."""
+    roles = ["user", "assistant"]
+    start = 0 if (count % 2 == 1) == ends_with_user else 1
+    return [
+        {"role": roles[(start + i) % 2], "content": f"msg {i}"} for i in range(count)
+    ]
+
+
+def _from_messages(messages):
+    from lambda_function import ChatRequest
+
+    return ChatRequest.from_body(json.dumps({"messages": messages}))
+
+
+def _assert_rejected(body, leak: str | None = None) -> str:
+    from lambda_function import ChatRequest, RequestError
+
+    with pytest.raises(RequestError) as excinfo:
+        ChatRequest.from_body(body)
+    message = str(excinfo.value)
+    if leak is not None:
+        assert leak not in message
+    return message
+
+
+class TestChatRequestValidation:
+    def test_body_must_be_a_string(self):
+        _assert_rejected(b'{"message": "hi"}')
+
+    def test_json_list_body_rejected(self):
+        _assert_rejected(json.dumps([{"role": "user", "content": "hi"}]))
+
+    def test_json_number_body_rejected(self):
+        _assert_rejected("42")
+
+    def test_json_null_body_rejected(self):
+        _assert_rejected("null")
+
+    def test_oversized_body_rejected_by_encoded_length(self):
+        from lambda_function import MAX_BODY_BYTES
+
+        # 2-byte characters: character count is under the cap, byte count over.
+        body = "\u00e9" * (MAX_BODY_BYTES // 2 + 1)
+        assert len(body) <= MAX_BODY_BYTES < len(body.encode("utf-8"))
+        assert "too large" in _assert_rejected(body)
+
+    def test_body_at_cap_is_not_size_rejected(self):
+        from lambda_function import MAX_BODY_BYTES
+
+        body = "x" * MAX_BODY_BYTES
+        assert "too large" not in _assert_rejected(body)
+
+    def test_oversized_body_rejected_before_parsing(self):
+        from lambda_function import MAX_BODY_BYTES
+
+        # Invalid JSON: if parsing ran first the error would be the JSON one.
+        size_error = _assert_rejected("{" * (MAX_BODY_BYTES + 1))
+        json_error = _assert_rejected("{")
+        assert size_error != json_error
+
+    def test_oversized_body_never_reaches_json_loads(self, monkeypatch):
+        import lambda_function
+        from lambda_function import MAX_BODY_BYTES
+
+        def boom(*args, **kwargs):
+            raise AssertionError("json.loads must not run")
+
+        monkeypatch.setattr(lambda_function.json, "loads", boom)
+        _assert_rejected("x" * (MAX_BODY_BYTES + 1))
+
+    @pytest.mark.parametrize(
+        "entry",
+        [
+            "just a string",
+            None,
+            42,
+            ["role", "user"],
+            {"role": "user"},
+            {"content": "hi"},
+            {"role": "system", "content": "hi"},
+            {"role": ["user"], "content": "hi"},
+            {"role": "user", "content": 5},
+            {"role": "user", "content": ["hi"]},
+            {"role": "user", "content": None},
+            {"role": "user", "content": ""},
+            {"role": "assistant", "content": "   "},
+        ],
+    )
+    def test_any_malformed_entry_rejected(self, entry):
+        for position in (0, 1):
+            messages = [
+                {"role": "user", "content": "a"},
+                {"role": "assistant", "content": "b"},
+                {"role": "user", "content": "c"},
+            ]
+            messages.insert(position, entry)
+            _assert_rejected(json.dumps({"messages": messages}))
+
+    def test_malformed_entry_rejected_even_when_truncated_away(self):
+        messages = _alternating(13)
+        messages[0] = {"role": "user", "content": 5}
+        _assert_rejected(json.dumps({"messages": messages}))
+
+    def test_messages_must_be_a_list(self):
+        _assert_rejected(json.dumps({"messages": "hello"}))
+        _assert_rejected(json.dumps({"messages": {"role": "user", "content": "x"}}))
+
+    def test_error_does_not_echo_user_input(self):
+        secret = "ZZ-SECRET-INPUT-ZZ"
+        _assert_rejected(
+            json.dumps({"messages": [{"role": secret, "content": secret}]}), secret
+        )
+        _assert_rejected(json.dumps({"messages": [secret]}), secret)
+        _assert_rejected(json.dumps({"message": secret * 200}), secret)
+        _assert_rejected(secret, secret)
+
+    def test_oversized_earlier_user_message_rejected(self):
+        messages = _alternating(3)
+        messages[0]["content"] = "x" * 1001
+        _assert_rejected(json.dumps({"messages": messages}))
+
+    def test_user_message_at_cap_accepted(self):
+        messages = _alternating(3)
+        messages[0]["content"] = "x" * 1000
+        assert len(_from_messages(messages).messages) == 3
+
+    def test_oversized_last_user_message_rejected(self):
+        messages = _alternating(3)
+        messages[-1]["content"] = "x" * 1001
+        _assert_rejected(json.dumps({"messages": messages}))
+
+    def test_oversized_assistant_message_rejected(self):
+        from lambda_function import MAX_ASSISTANT_MESSAGE_LENGTH
+
+        messages = _alternating(3)
+        messages[1]["content"] = "x" * (MAX_ASSISTANT_MESSAGE_LENGTH + 1)
+        _assert_rejected(json.dumps({"messages": messages}))
+
+    def test_assistant_message_between_user_cap_and_assistant_cap_accepted(self):
+        from lambda_function import MAX_ASSISTANT_MESSAGE_LENGTH
+
+        assert MAX_ASSISTANT_MESSAGE_LENGTH == 8_000
+        messages = _alternating(3)
+        messages[1]["content"] = "x" * MAX_ASSISTANT_MESSAGE_LENGTH
+        assert len(_from_messages(messages).messages) == 3
+
+    def test_oversized_message_rejected_even_when_truncated_away(self):
+        messages = _alternating(13)
+        messages[0]["content"] = "x" * 1001
+        _assert_rejected(json.dumps({"messages": messages}))
+
+    def test_last_message_must_be_user(self):
+        _assert_rejected(json.dumps({"messages": _alternating(4, ends_with_user=False)}))
+
+    @pytest.mark.parametrize("value", [42, None, ["hi"], {"a": 1}, True])
+    def test_non_string_message_rejected(self, value):
+        _assert_rejected(json.dumps({"message": value}))
+
+    def test_single_message_empty_after_strip_rejected(self):
+        _assert_rejected(json.dumps({"message": "   "}))
+
+    def test_single_message_is_stripped(self):
+        from lambda_function import ChatRequest
+
+        req = ChatRequest.from_body(json.dumps({"message": "  hi  "}))
+        assert req.messages == [{"role": "user", "content": "hi"}]
+
+    def test_max_history_constant(self):
+        from lambda_function import MAX_HISTORY_MESSAGES
+
+        assert MAX_HISTORY_MESSAGES == 10
+
+    def test_eleven_alternating_messages_drop_leading_assistant(self):
+        # 11 messages u a u ... u; the last 10 start with an assistant -> dropped.
+        req = _from_messages(_alternating(11))
+        assert len(req.messages) == 9
+        assert req.messages[0]["role"] == "user"
+        assert req.messages[-1]["content"] == "msg 10"
+
+    def test_thirteen_alternating_messages_drop_leading_assistant(self):
+        req = _from_messages(_alternating(13))
+        assert len(req.messages) == 9
+        assert req.messages[0] == {"role": "user", "content": "msg 4"}
+
+    def test_ten_kept_messages_starting_with_user_are_all_kept(self):
+        extra = {"role": "user", "content": "extra"}
+        messages = [extra, extra, *_alternating(9)]  # 11 entries
+        kept = _from_messages(messages).messages
+        assert kept[0]["role"] == "user"
+        assert len(kept) == 10
+
+    def test_truncation_keeps_messages_unchanged_when_short(self):
+        messages = _alternating(3)
+        assert _from_messages(messages).messages == messages
+
+
+class TestHandlerMalformedInputIs400:
+    @pytest.mark.parametrize(
+        "body",
+        [
+            json.dumps({"messages": ["not a dict", {"role": "user", "content": "x"}]}),
+            json.dumps({"messages": [{"role": "user", "content": 5}]}),
+            json.dumps([1, 2, 3]),
+            json.dumps({"message": 12345}),
+            None,
+        ],
+    )
+    def test_returns_400_with_error_body(self, caplog, body):
+        client = RecordingClient(_full_response())
+        result = _run(client, body, caplog)
+        assert result["statusCode"] == 400
+        payload = json.loads(result["body"])
+        assert list(payload) == ["error"]
+        assert isinstance(payload["error"], str)
+        assert client.calls == []
+
+
+class TestGoldenCasesStillAccepted:
+    def test_every_golden_case_passes_from_body(self):
+        import yaml
+
+        from lambda_function import ChatRequest
+
+        golden = Path(__file__).resolve().parents[2] / "evals" / "golden.yaml"
+        cases = yaml.safe_load(golden.read_text(encoding="utf-8"))
+        assert len(cases) > 0
+        for case in cases:
+            body = json.dumps({"messages": case["messages"]})
+            try:
+                request = ChatRequest.from_body(body)
+            except Exception as exc:  # pragma: no cover - failure path
+                pytest.fail(f"{case['id']} rejected: {type(exc).__name__}")
+            assert request.messages[0]["role"] == "user"
+            assert request.messages[-1]["content"] == case["messages"][-1]["content"]
+
+
+# --- Hardening: rate limiting ------------------------------------------------
+
+
+class FakeClock:
+    def __init__(self, start: float = 1000.0) -> None:
+        self.now = start
+
+    def __call__(self) -> float:
+        return self.now
+
+    def advance(self, seconds: float) -> None:
+        self.now += seconds
+
+
+def _limiter(clock, **overrides):
+    from lambda_function import RateLimiter
+
+    settings = {
+        "per_client_limit": 3,
+        "global_limit": 100,
+        "window_seconds": 60,
+        "clock": clock,
+    }
+    settings.update(overrides)
+    return RateLimiter(**settings)
+
+
+class TestRateLimitConstants:
+    def test_module_constants(self):
+        from lambda_function import (
+            RATE_LIMIT_GLOBAL,
+            RATE_LIMIT_PER_CLIENT,
+            RATE_LIMIT_WINDOW_SECONDS,
+        )
+
+        assert RATE_LIMIT_PER_CLIENT == 30
+        assert RATE_LIMIT_GLOBAL == 120
+        assert RATE_LIMIT_WINDOW_SECONDS == 3600
+
+
+class TestRateLimiter:
+    def test_allows_up_to_limit_then_denies_with_client_scope(self):
+        clock = FakeClock()
+        limiter = _limiter(clock)
+        for _ in range(3):
+            decision = limiter.check("a")
+            assert decision.allowed is True
+            assert decision.scope is None
+        denied = limiter.check("a")
+        assert denied.allowed is False
+        assert denied.scope == "client"
+
+    def test_decision_is_frozen(self):
+        import dataclasses
+
+        decision = _limiter(FakeClock()).check("a")
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            decision.allowed = False
+
+    def test_retry_after_counts_to_oldest_expiry(self):
+        clock = FakeClock()
+        limiter = _limiter(clock)
+        limiter.check("a")  # t=1000, expires 1060
+        clock.advance(10)
+        limiter.check("a")
+        limiter.check("a")
+        clock.advance(5)  # t=1015
+        denied = limiter.check("a")
+        assert denied.retry_after_seconds == 45
+
+    def test_retry_after_rounds_up_and_is_at_least_one(self):
+        clock = FakeClock()
+        limiter = _limiter(clock)
+        for _ in range(3):
+            limiter.check("a")
+        clock.advance(59.2)
+        assert limiter.check("a").retry_after_seconds == 1
+        clock.advance(0.5)  # 59.7 elapsed, 0.3 left
+        assert limiter.check("a").retry_after_seconds == 1
+        clock = FakeClock()
+        limiter = _limiter(clock)
+        for _ in range(3):
+            limiter.check("a")
+        clock.advance(0.5)  # 59.5 left -> ceil 60
+        assert limiter.check("a").retry_after_seconds == 60
+
+    def test_window_slides(self):
+        clock = FakeClock()
+        limiter = _limiter(clock)
+        limiter.check("a")  # t=0
+        clock.advance(30)
+        limiter.check("a")
+        limiter.check("a")
+        assert limiter.check("a").allowed is False
+        clock.advance(30)  # first request expires exactly now
+        assert limiter.check("a").allowed is True
+        assert limiter.check("a").allowed is False  # the two at t=30 still count
+
+    def test_clients_are_isolated(self):
+        limiter = _limiter(FakeClock())
+        for _ in range(3):
+            limiter.check("a")
+        assert limiter.check("a").allowed is False
+        assert limiter.check("b").allowed is True
+
+    def test_global_limit_applies_across_clients(self):
+        limiter = _limiter(FakeClock(), per_client_limit=10, global_limit=4)
+        for client in ("a", "b", "c", "d"):
+            assert limiter.check(client).allowed is True
+        denied = limiter.check("e")
+        assert denied.allowed is False
+        assert denied.scope == "global"
+
+    def test_global_retry_after_uses_oldest_global_request(self):
+        clock = FakeClock()
+        limiter = _limiter(clock, per_client_limit=10, global_limit=2)
+        limiter.check("a")
+        clock.advance(20)
+        limiter.check("b")
+        clock.advance(10)
+        assert limiter.check("c").retry_after_seconds == 30
+
+    def test_denied_call_records_nothing(self):
+        clock = FakeClock()
+        limiter = _limiter(clock, per_client_limit=1, global_limit=2)
+        limiter.check("a")
+        for _ in range(5):
+            assert limiter.check("a").scope == "client"
+        # Had denied calls been recorded against the global window, it would be full.
+        assert limiter.check("b").allowed is True
+        # And had they extended a's window, a would not be free at t+60.
+        clock.advance(60)
+        assert limiter.check("a").allowed is True
+
+    def test_client_denial_does_not_consume_global_budget(self):
+        limiter = _limiter(FakeClock(), per_client_limit=1, global_limit=2)
+        limiter.check("a")
+        limiter.check("a")  # denied
+        assert limiter.check("b").allowed is True
+
+    def test_expired_timestamps_are_pruned(self):
+        clock = FakeClock()
+        limiter = _limiter(clock)
+        limiter.check("a")
+        limiter.check("b")
+        clock.advance(61)
+        limiter.check("c")
+        assert limiter.tracked_clients == 1
+
+    def test_evicts_clients_with_oldest_last_request(self):
+        clock = FakeClock()
+        limiter = _limiter(clock, window_seconds=10_000, max_tracked_clients=3)
+        for client in ("a", "b", "c"):
+            limiter.check(client)
+            clock.advance(1)
+        limiter.check("a")  # a is now most recent; b is the oldest
+        clock.advance(1)
+        limiter.check("d")  # 4 clients -> evict b
+        assert limiter.tracked_clients == 3
+        # b was evicted, so it starts fresh; a, c, d keep their counts.
+        for _ in range(2):
+            assert limiter.check("b").allowed is True  # b fresh (evicts c next)
+        # a has 2 recorded requests and is still tracked with them.
+        assert limiter.check("a").allowed is True
+        assert limiter.check("a").allowed is False
+
+    def test_eviction_bounds_memory(self):
+        clock = FakeClock()
+        limiter = _limiter(clock, window_seconds=10_000, max_tracked_clients=5)
+        for index in range(50):
+            limiter.check(f"client-{index}")
+            clock.advance(1)
+        assert limiter.tracked_clients == 5
+
+    def test_evicted_client_requests_still_count_globally(self):
+        clock = FakeClock()
+        limiter = _limiter(
+            clock,
+            per_client_limit=10,
+            global_limit=3,
+            window_seconds=10_000,
+            max_tracked_clients=1,
+        )
+        for client in ("a", "b", "c"):
+            limiter.check(client)
+            clock.advance(1)
+        assert limiter.check("d").scope == "global"
+
+    def test_docstring_documents_per_container_state(self):
+        from lambda_function import RateLimiter
+
+        doc = RateLimiter.__doc__ or ""
+        assert "cold start" in doc
+        assert "concurren" in doc
+
+
+class TestBuildResponseHeaders:
+    def test_extra_headers_are_added(self):
+        from lambda_function import build_response
+
+        resp = build_response(429, {"error": "x"}, headers={"Retry-After": "7"})
+        assert resp["headers"]["Retry-After"] == "7"
+        assert resp["headers"]["Content-Type"] == "application/json"
+
+    def test_default_headers_unchanged(self):
+        from lambda_function import build_response
+
+        assert build_response(200, {})["headers"] == {
+            "Content-Type": "application/json"
+        }
+
+
+def _limited_run(body, caplog, limiter, client=None, event=None, context=None):
+    from lambda_function import ChatAgent, handler_with_agent
+
+    client = client or RecordingClient(_full_response())
+    agent = ChatAgent(client=client, system_prompt="sys", model="claude-fake-model")
+    caplog.set_level(logging.INFO)
+    return handler_with_agent(
+        event if event is not None else _post_event(body),
+        context if context is not None else FakeContext(),
+        agent,
+        limiter,
+    )
+
+
+class TestHandlerRateLimiting:
+    def test_denied_returns_429_with_retry_after_and_skips_model(self, caplog):
+        clock = FakeClock()
+        limiter = _limiter(clock, per_client_limit=1)
+        client = RecordingClient(_full_response())
+        assert _limited_run({"message": "q"}, caplog, limiter, client)["statusCode"] == 200
+        clock.advance(5)
+        result = _limited_run({"message": "q"}, caplog, limiter, client)
+        assert result["statusCode"] == 429
+        assert json.loads(result["body"]) == {
+            "error": "Too many requests. Please try again later."
+        }
+        assert result["headers"]["Retry-After"] == "55"
+        assert len(client.calls) == 1
+
+    def test_no_limiter_means_no_limiting(self, caplog):
+        for _ in range(5):
+            assert _limited_run({"message": "q"}, caplog, None)["statusCode"] == 200
+
+    def test_limiter_keyed_by_source_ip(self, caplog):
+        limiter = _limiter(FakeClock(), per_client_limit=1)
+        first = _post_event({"message": "q"})
+        second = _post_event({"message": "q"})
+        second["requestContext"]["http"]["sourceIp"] = "198.51.100.9"
+        assert _limited_run(None, caplog, limiter, event=first)["statusCode"] == 200
+        assert _limited_run(None, caplog, limiter, event=second)["statusCode"] == 200
+        assert _limited_run(None, caplog, limiter, event=first)["statusCode"] == 429
+
+    def test_missing_source_ip_shares_the_unknown_bucket(self, caplog):
+        limiter = _limiter(FakeClock(), per_client_limit=1)
+        event = _post_event({"message": "q"})
+        del event["requestContext"]["http"]["sourceIp"]
+        no_request_context = {"body": json.dumps({"message": "q"})}
+        no_request_context["requestContext"] = {"http": {"method": "POST"}}
+        assert _limited_run(None, caplog, limiter, event=event)["statusCode"] == 200
+        assert (
+            _limited_run(None, caplog, limiter, event=no_request_context)["statusCode"]
+            == 429
+        )
+
+    def test_limit_checked_before_body_is_parsed(self, caplog):
+        limiter = _limiter(FakeClock(), per_client_limit=1)
+        assert _limited_run({"message": "q"}, caplog, limiter)["statusCode"] == 200
+        result = _limited_run("not json at all", caplog, limiter)
+        assert result["statusCode"] == 429
+
+    def test_bad_requests_count_against_the_limit(self, caplog):
+        limiter = _limiter(FakeClock(), per_client_limit=1)
+        assert _limited_run("not json", caplog, limiter)["statusCode"] == 400
+        assert _limited_run({"message": "q"}, caplog, limiter)["statusCode"] == 429
+
+    @pytest.mark.parametrize("method", ["OPTIONS", "GET", "PUT"])
+    def test_non_post_not_counted_or_limited(self, caplog, method):
+        limiter = _limiter(FakeClock(), per_client_limit=1)
+        event = {
+            "requestContext": {"http": {"method": method, "sourceIp": PLANTED_IP}}
+        }
+        for _ in range(4):
+            result = _limited_run(None, caplog, limiter, event=event)
+            assert result["statusCode"] != 429
+        # The single allowed POST is still available.
+        assert _limited_run({"message": "q"}, caplog, limiter)["statusCode"] == 200
+
+    def test_module_handler_uses_a_module_level_limiter(self, monkeypatch, caplog):
+        import lambda_function
+
+        monkeypatch.setattr(lambda_function, "_default_limiter", None)
+        monkeypatch.setattr(
+            lambda_function, "_default_agent", lambda_function.ChatAgent(
+                client=RecordingClient(_full_response()), system_prompt="sys"
+            ),
+        )
+        event = _post_event({"message": "q"})
+        lambda_function.handler(event, FakeContext())
+        first = lambda_function._default_limiter
+        assert isinstance(first, lambda_function.RateLimiter)
+        lambda_function.handler(event, FakeContext())
+        assert lambda_function._default_limiter is first
+
+
+class TestRateLimitedLog:
+    def _denied_record(self, caplog):
+        limiter = _limiter(FakeClock(), per_client_limit=1)
+        _limited_run({"message": "SECRET-QUESTION-TEXT"}, caplog, limiter)
+        caplog.clear()
+        _limited_run({"message": "SECRET-QUESTION-TEXT"}, caplog, limiter)
+        return _only_record(caplog)
+
+    def test_record_fields(self, caplog):
+        record = self._denied_record(caplog)
+        assert record["event"] == "chat_request"
+        assert record["status"] == 429
+        assert record["outcome"] == "rate_limited"
+        assert record["rate_limit_scope"] == "client"
+        assert record["request_id"] == "req-123"
+        assert isinstance(record["latency_ms"], int)
+
+    def test_global_scope_logged(self, caplog):
+        limiter = _limiter(FakeClock(), per_client_limit=5, global_limit=1)
+        _limited_run({"message": "q"}, caplog, limiter)
+        caplog.clear()
+        event = _post_event({"message": "q"})
+        event["requestContext"]["http"]["sourceIp"] = "198.51.100.9"
+        _limited_run(None, caplog, limiter, event=event)
+        assert _only_record(caplog)["rate_limit_scope"] == "global"
+
+    def test_record_has_no_question_or_ip(self, caplog):
+        record = self._denied_record(caplog)
+        for key in ("question", "question_chars", "message_count", "error"):
+            assert key not in record
+        text = json.dumps(record)
+        assert "SECRET-QUESTION-TEXT" not in text
+        assert PLANTED_IP not in text
+
+    def test_ip_never_in_logs_for_allowed_denied_and_error(self, caplog):
+        limiter = _limiter(FakeClock(), per_client_limit=2)
+        _limited_run({"message": "ok"}, caplog, limiter)  # allowed
+        _limited_run("not json", caplog, limiter)  # error (400)
+        _limited_run({"message": "ok"}, caplog, limiter)  # denied
+        _limited_run(
+            {"message": "boom"}, caplog, _limiter(FakeClock()), FakeErrorClient()
+        )  # upstream error
+        assert caplog.records
+        assert PLANTED_IP not in caplog.text
+        assert "sourceIp" not in caplog.text
+
+    def test_non_rate_limited_record_has_no_scope_key(self, caplog):
+        _limited_run({"message": "q"}, caplog, _limiter(FakeClock()))
+        assert "rate_limit_scope" not in _only_record(caplog)
+
+
+# --- Hardening: security-review findings --------------------------------------
+
+
+class TestRateLimiterStaleStamps:
+    def test_mid_order_client_with_expired_stamps_is_not_denied(self):
+        clock = FakeClock(0.0)
+        limiter = _limiter(
+            clock, per_client_limit=30, global_limit=1000, window_seconds=3600
+        )
+        for _ in range(29):
+            assert limiter.check("X").allowed
+        clock.now = 100.0
+        assert limiter.check("A").allowed
+        clock.now = 3000.0
+        assert limiter.check("B").allowed
+        clock.now = 3500.0
+        assert limiter.check("X").allowed
+        clock.now = 3601.0
+        assert limiter.check("X").allowed
+
+    def test_retry_after_uses_live_stamps_only(self):
+        clock = FakeClock(0.0)
+        limiter = _limiter(
+            clock, per_client_limit=2, global_limit=1000, window_seconds=100
+        )
+        limiter.check("X")
+        clock.now = 10.0
+        limiter.check("A")
+        clock.now = 60.0
+        limiter.check("X")
+        clock.now = 70.0
+        limiter.check("B")
+        clock.now = 105.0
+        assert limiter.check("X").allowed  # live stamps: 60, 105 -> full
+        clock.now = 106.0
+        decision = limiter.check("X")
+        assert decision.scope == "client"
+        assert decision.retry_after_seconds == 54  # 60 + 100 - 106
+
+    def test_global_window_trims_expired_stamps(self):
+        clock = FakeClock(0.0)
+        limiter = _limiter(
+            clock, per_client_limit=100, global_limit=2, window_seconds=100
+        )
+        assert limiter.check("a").allowed
+        clock.now = 50.0
+        assert limiter.check("b").allowed
+        clock.now = 101.0
+        assert limiter.check("c").allowed
+        clock.now = 102.0
+        decision = limiter.check("d")
+        assert decision.scope == "global"
+        assert decision.retry_after_seconds == 48  # 50 + 100 - 102
+
+    def test_denied_client_with_only_expired_stamps_leaves_no_empty_entry(self):
+        clock = FakeClock(0.0)
+        limiter = _limiter(
+            clock, per_client_limit=5, global_limit=1, window_seconds=100
+        )
+        assert limiter.check("A").allowed
+        clock.now = 50.0
+        assert limiter.check("B").allowed is False  # global full, B untracked
+        clock.now = 120.0
+        assert limiter.check("C").allowed  # A expired
+        clock.now = 130.0
+        assert limiter.check("B").scope == "global"
+        assert limiter.tracked_clients == 1
+
+
+class TestClientKey:
+    def test_ipv4_unchanged(self):
+        from lambda_function import client_key
+
+        assert client_key("198.51.100.9") == "198.51.100.9"
+
+    def test_ipv6_addresses_in_one_slash_64_share_a_key(self):
+        from lambda_function import client_key
+
+        assert client_key("2001:db8:1:2::1") == client_key("2001:db8:1:2:ffff::9")
+
+    def test_ipv6_addresses_in_different_slash_64s_differ(self):
+        from lambda_function import client_key
+
+        assert client_key("2001:db8:1:2::1") != client_key("2001:db8:1:3::1")
+
+    def test_ipv4_mapped_ipv6_maps_to_the_ipv4_address(self):
+        from lambda_function import client_key
+
+        assert client_key("::ffff:203.0.113.7") == "203.0.113.7"
+
+    @pytest.mark.parametrize(
+        "value", [None, ["1.2.3.4"], {"ip": "1.2.3.4"}, 5, "", "not-an-ip", "1.2.3"]
+    )
+    def test_missing_or_unparseable_maps_to_unknown(self, value):
+        from lambda_function import client_key
+
+        assert client_key(value) == "unknown"
+
+    def test_handler_shares_bucket_across_a_slash_64(self, caplog):
+        limiter = _limiter(FakeClock(), per_client_limit=1)
+        first = _post_event({"message": "q"})
+        second = _post_event({"message": "q"})
+        first["requestContext"]["http"]["sourceIp"] = "2001:db8:1:2::1"
+        second["requestContext"]["http"]["sourceIp"] = "2001:db8:1:2::2"
+        assert _limited_run(None, caplog, limiter, event=first)["statusCode"] == 200
+        assert _limited_run(None, caplog, limiter, event=second)["statusCode"] == 429
+        assert "2001:db8" not in caplog.text
+
+    def test_handler_non_string_source_ip_does_not_raise(self, caplog):
+        limiter = _limiter(FakeClock(), per_client_limit=5)
+        event = _post_event({"message": "q"})
+        event["requestContext"]["http"]["sourceIp"] = ["1.2.3.4"]
+        assert _limited_run(None, caplog, limiter, event=event)["statusCode"] == 200
+
+
+class TestUnparseableBodiesAre400:
+    def test_huge_integer_is_a_request_error(self):
+        body = '{"messages":[{"role":"user","content":"hi"}],"x":' + "9" * 5000 + "}"
+        assert _assert_rejected(body) == "Invalid JSON in request body"
+
+    def test_huge_integer_through_handler_is_400(self, caplog):
+        body = '{"messages":[{"role":"user","content":"hi"}],"x":' + "9" * 5000 + "}"
+        result = _run(RecordingClient(_full_response()), body, caplog)
+        assert result["statusCode"] == 400
+
+    def test_deep_nesting_never_escapes_as_an_uncaught_exception(self):
+        from lambda_function import ChatRequest, RequestError
+
+        body = "[" * 30_000 + "]" * 30_000
+        try:
+            ChatRequest.from_body(body)
+        except RequestError:
+            pass
+
+    def test_deep_nesting_in_object_value_is_a_request_error(self):
+        depth = 30_000
+        body = '{"message":' + "[" * depth + "]" * depth + "}"
+        _assert_rejected(body)
+
+
+class TestLoneSurrogatesRejected:
+    def test_single_message_field(self):
+        message = _assert_rejected('{"message":"\\ud800"}')
+        assert "ud800" not in message and "\ud800" not in message
+
+    def test_message_with_surrogate_among_text(self):
+        _assert_rejected('{"message":"hello \\udfff world"}')
+
+    def test_history_entry(self):
+        body = json.dumps(
+            {
+                "messages": [
+                    {"role": "user", "content": "hi"},
+                    {"role": "assistant", "content": "bad \ud800"},
+                    {"role": "user", "content": "again"},
+                ]
+            }
+        )
+        message = _assert_rejected(body)
+        assert "\ud800" not in message
+
+    def test_valid_astral_pair_is_still_accepted(self):
+        from lambda_function import ChatRequest
+
+        request = ChatRequest.from_body('{"message":"hi \\ud83d\\ude00"}')
+        assert request.messages[0]["content"] == "hi \U0001f600"
