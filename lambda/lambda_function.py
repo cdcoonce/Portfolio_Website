@@ -74,9 +74,40 @@ def load_knowledge_base(path: Path | None = None) -> dict:
     return _knowledge_base
 
 
-# Tools that the skills section only lists in a combined form ("TensorFlow/Keras"),
-# so they cannot be matched as separate names without being listed here.
-EXTRA_INDEX_TOOLS: tuple[str, ...] = ("TensorFlow", "Keras")
+# Tools that the skills section does not list as separate names: the combined
+# "TensorFlow/Keras", and libraries and services that only a project's
+# Technologies line names (Seaborn, the R packages, mypy, ...). Each needs to be
+# listed here to be indexed. Leave out generic words ("cluster", "scales"): the
+# whole-token matcher would list every project that merely uses the word.
+EXTRA_INDEX_TOOLS: tuple[str, ...] = (
+    "TensorFlow",
+    "Keras",
+    "Seaborn",
+    "NumPy",
+    "Prefect",
+    "Jupyter Notebook",
+    "GitHub Pages",
+    "Google Analytics API",
+    "Oura API",
+    "mypy",
+    "pre-commit",
+    "axe-core",
+    "jsdom",
+    "EditorConfig",
+    "dplyr",
+    "tidyr",
+    "readr",
+    "stringr",
+    "httr",
+    "jsonlite",
+    "gganimate",
+    "gridExtra",
+    "geosphere",
+    "usmap",
+    "sf",
+    "DT",
+    "TSP",
+)
 
 # Left out of the index: most Python projects name their libraries (Polars,
 # pandas) without writing "Python", so a Python line would under-list them
@@ -157,6 +188,125 @@ def build_technology_index(
     return index
 
 
+_MONTHS = ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")
+_DATE_SORT = re.compile(r"(\d{4})-(\d{2})")
+_DATE_TEXT = re.compile(r"([A-Za-z]{3})[A-Za-z]*\.?\s+(\d{4})")
+_NO_DATE_LABEL = "No date"
+
+
+def _project_month(project: dict) -> tuple[int, int] | None:
+    """Return the project's ``(year, month)``, or None when it has no usable date.
+
+    ``date_sort`` ("2025-02") wins when it is well formed; otherwise the
+    ``date`` text ("Feb 2025" or "February 2025") is parsed.
+    """
+    match = _DATE_SORT.fullmatch(str(project.get("date_sort", "")).strip())
+    if match and 1 <= int(match[2]) <= 12:
+        return int(match[1]), int(match[2])
+    match = _DATE_TEXT.fullmatch(str(project.get("date", "")).strip())
+    if match:
+        abbreviations = [m.casefold() for m in _MONTHS]
+        month = match[1].casefold()
+        if month in abbreviations:
+            return int(match[2]), abbreviations.index(month) + 1
+    return None
+
+
+def _group_titles(projects: list[dict], key) -> dict[str, list[str]]:
+    """Group project titles by ``key(project)`` in first-appearance order."""
+    groups: dict[str, list[str]] = {}
+    for project in projects:
+        label = key(project)
+        if label is not None:
+            groups.setdefault(label, []).append(project["title"])
+    return groups
+
+
+def _index_line(label: str, titles: list[str]) -> str:
+    return f"- {label} ({len(titles)}): {'; '.join(titles)}"
+
+
+def _dated_lines(projects: list[dict], period) -> list[str]:
+    """Lines per period, newest first; unusable dates last under their own label."""
+    dated: dict[tuple[int, int], list[str]] = {}
+    undated: dict[str, list[str]] = {}
+    for project in projects:
+        month = _project_month(project)
+        if month is not None:
+            dated.setdefault(period(month), []).append(project["title"])
+        else:
+            literal = str(project.get("date") or "").strip() or _NO_DATE_LABEL
+            undated.setdefault(literal, []).append(project["title"])
+    lines = [
+        _index_line(label, dated[(year, month)])
+        for (year, month), label in sorted(
+            ((k, _period_label(k)) for k in dated), reverse=True
+        )
+    ]
+    return lines + [_index_line(label, titles) for label, titles in undated.items()]
+
+
+def _period_label(period: tuple[int, int]) -> str:
+    year, month = period
+    return str(year) if month == 0 else f"{_MONTHS[month - 1]} {year}"
+
+
+def build_project_index(projects: list[dict]) -> str:
+    """Render the ``## Project Index`` section: projects by date, type, featured, status.
+
+    Every line lists project titles exactly as the Projects section shows them,
+    with a count in the label. The most common status is summarised as "all
+    other projects" rather than listed.
+
+    Parameters
+    ----------
+    projects : list[dict]
+        Project dicts; ``title`` is required, ``date_sort``, ``date``, ``type``,
+        ``featured`` and ``status`` are optional.
+
+    Returns
+    -------
+    str
+        The section text, starting with the heading, without a trailing newline.
+    """
+    lines = [
+        "## Project Index",
+        "Each line below lists every project with that date, type, featured flag or "
+        "status, using the titles from the Projects section. For a value listed here, "
+        "these are the only projects that have it.",
+    ]
+    if not projects:
+        return "\n".join(lines)
+
+    lines.append("By month (newest first):")
+    lines += _dated_lines(projects, lambda ym: ym)
+    lines.append("By year (newest first):")
+    lines += _dated_lines(projects, lambda ym: (ym[0], 0))
+
+    lines.append("By type:")
+    for label, titles in _group_titles(projects, lambda p: p.get("type") or None).items():
+        lines.append(_index_line(label, titles))
+
+    featured = [p["title"] for p in projects if p.get("featured")]
+    lines.append("Featured projects:")
+    lines.append(
+        f"- Featured ({len(featured)}): {'; '.join(featured) if featured else 'none'}"
+    )
+
+    lines.append("By status:")
+    statuses = _group_titles(projects, lambda p: p.get("status") or None)
+    if statuses:
+        most_common = max(statuses, key=lambda label: len(statuses[label]))
+        for label, titles in statuses.items():
+            if label != most_common:
+                lines.append(_index_line(label, titles))
+        unstated = [p["title"] for p in projects if not p.get("status")]
+        if unstated:
+            lines.append(_index_line("No status", unstated))
+        lines.append(f"- {most_common} ({len(statuses[most_common])}): all other projects")
+    return "\n".join(lines)
+
+
 def build_system_prompt(kb: dict | None = None) -> str:
     """Construct the system prompt from the knowledge base.
 
@@ -193,6 +343,7 @@ def build_system_prompt(kb: dict | None = None) -> str:
         entry = (
             f"{i}. {p['title']}{featured}{date}\n"
             f"   Type: {p.get('type', '')}\n"
+            f"   Status: {p.get('status', '')}\n"
             f"   Summary: {p.get('summary', '')}"
             f"{key_results_block}\n"
             f"   Technologies: {techs}\n"
@@ -244,6 +395,8 @@ def build_system_prompt(kb: dict | None = None) -> str:
         "For a tool listed here, these are the only projects that use it.\n"
         + "\n".join(tech_lines)
         + "\n\n"
+        + build_project_index(projects)
+        + "\n\n"
         f"## Testimonials from Colleagues\n"
         + "\n".join(testimonial_lines)
         + "\n\n"
@@ -263,8 +416,9 @@ def build_system_prompt(kb: dict | None = None) -> str:
         "in-depth explanation, or a list may you go longer: then use at most 150 words, "
         "no headings, and end on a complete sentence. "
         "Never list all skills or projects unprompted.\n"
-        "- When asked which or how many projects use a tool or language, answer from the "
-        "Technology Index above: name exactly the projects listed under that technology, "
+        "- When asked which or how many projects use a tool or language, or have a given "
+        "date, type, featured flag or status, answer from the Technology Index above or "
+        "the Project Index above: name exactly the projects listed there, "
         "no more and no fewer. If the tool is not in the index, include only projects "
         "whose Technologies line names it explicitly. Give the final list once; do not "
         "think out loud or correct yourself in the answer.\n"

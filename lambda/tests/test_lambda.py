@@ -505,7 +505,7 @@ class TestTechnologyIndexInPrompt:
     def test_lines_are_sorted_case_insensitively_with_counts(self):
         from lambda_function import build_system_prompt
         prompt = build_system_prompt(self._kb())
-        section = prompt.split("## Technology Index\n")[1].split("## Testimonials")[0]
+        section = prompt.split("## Technology Index\n")[1].split("## Project Index")[0]
         lines = [ln for ln in section.splitlines() if ln.startswith("- ")]
         assert lines == [
             "- apples (1): Gamma",
@@ -576,6 +576,242 @@ class TestIndexExcludedTools:
         assert "- Python (" not in index_section
         assert "- Polars (" in index_section
 
+
+
+def _dated(title: str, date_sort: str | None, date: str | None = None, **extra) -> dict:
+    project: dict = {"title": title, **extra}
+    if date_sort is not None:
+        project["date_sort"] = date_sort
+    if date is not None:
+        project["date"] = date
+    return project
+
+
+def _index_lines(section: str) -> list[str]:
+    return [ln for ln in section.splitlines() if ln.startswith("- ")]
+
+
+class TestBuildProjectIndex:
+    def _section(self, projects: list[dict]) -> str:
+        from lambda_function import build_project_index
+        return build_project_index(projects)
+
+    def test_starts_with_the_heading_and_an_explanatory_sentence(self):
+        section = self._section([_dated("A", "2025-02", "Feb 2025")])
+        assert section.startswith("## Project Index\nEach line below lists every project")
+
+    def test_months_are_newest_first_by_date_sort_with_counts(self):
+        projects = [
+            _dated("Old", "2024-08", "Aug 2024"),
+            _dated("New", "2026-07", "Jul 2026"),
+            _dated("Mid1", "2025-02", "Feb 2025"),
+            _dated("Mid2", "2025-02", "Feb 2025"),
+        ]
+        section = self._section(projects)
+        by_month = section.split("By month")[1].split("By year")[0]
+        assert _index_lines(by_month) == [
+            "- Jul 2026 (1): New",
+            "- Feb 2025 (2): Mid1; Mid2",
+            "- Aug 2024 (1): Old",
+        ]
+
+    def test_months_sort_chronologically_not_alphabetically(self):
+        projects = [
+            _dated("Apr", "2025-04", "Apr 2025"),
+            _dated("Dec", "2024-12", "Dec 2024"),
+            _dated("Feb", "2025-02", "Feb 2025"),
+        ]
+        by_month = self._section(projects).split("By month")[1].split("By year")[0]
+        assert [ln.split(" (")[0] for ln in _index_lines(by_month)] == [
+            "- Apr 2025",
+            "- Feb 2025",
+            "- Dec 2024",
+        ]
+
+    def test_years_are_newest_first_with_counts_and_titles(self):
+        projects = [
+            _dated("A", "2024-12", "Dec 2024"),
+            _dated("B", "2025-02", "Feb 2025"),
+            _dated("C", "2025-06", "Jun 2025"),
+        ]
+        by_year = self._section(projects).split("By year")[1].split("By type")[0]
+        assert _index_lines(by_year) == ["- 2025 (2): B; C", "- 2024 (1): A"]
+
+    def test_malformed_date_sort_falls_back_to_the_date_text(self):
+        projects = [
+            _dated("Bad", "garbage", "Mar 2025"),
+            _dated("Month13", "2025-13", "Jan 2025"),
+            _dated("Missing", None, "Feb 2025"),
+        ]
+        by_month = self._section(projects).split("By month")[1].split("By year")[0]
+        assert _index_lines(by_month) == [
+            "- Mar 2025 (1): Bad",
+            "- Feb 2025 (1): Missing",
+            "- Jan 2025 (1): Month13",
+        ]
+
+    def test_unparseable_and_absent_dates_go_last_under_their_label(self):
+        projects = [
+            _dated("Odd", None, "Spring"),
+            _dated("Dated", "2025-02", "Feb 2025"),
+            _dated("Nodate", None),
+        ]
+        section = self._section(projects)
+        by_month = section.split("By month")[1].split("By year")[0]
+        assert _index_lines(by_month) == [
+            "- Feb 2025 (1): Dated",
+            "- Spring (1): Odd",
+            "- No date (1): Nodate",
+        ]
+        by_year = section.split("By year")[1].split("By type")[0]
+        assert _index_lines(by_year) == [
+            "- 2025 (1): Dated",
+            "- Spring (1): Odd",
+            "- No date (1): Nodate",
+        ]
+
+    def test_types_use_the_literal_value_and_the_long_type_stays_separate(self):
+        long_type = "Independent Research \u2014 began as a capstone"
+        projects = [
+            _dated("A", "2025-01", type="Independent"),
+            _dated("B", "2025-01", type="Academic"),
+            _dated("C", "2025-01", type=long_type),
+            _dated("D", "2025-01", type="Independent"),
+        ]
+        by_type = self._section(projects).split("By type")[1].split("Featured")[0]
+        assert _index_lines(by_type) == [
+            "- Independent (2): A; D",
+            "- Academic (1): B",
+            f"- {long_type} (1): C",
+        ]
+
+    def test_featured_line_lists_only_featured_projects_with_a_count(self):
+        projects = [
+            _dated("A", "2025-01", featured=True),
+            _dated("B", "2025-01", featured=False),
+            _dated("C", "2025-01"),
+            _dated("D", "2025-01", featured=True),
+        ]
+        section = self._section(projects)
+        assert "Featured (2): A; D" in section
+
+    def test_featured_line_says_none_when_nothing_is_featured(self):
+        assert "Featured (0): none" in self._section([_dated("A", "2025-01")])
+
+    def test_most_common_status_is_summarised_without_titles(self):
+        projects = [_dated(f"P{i}", "2025-01", status="Complete") for i in range(5)] + [
+            _dated("Live", "2025-01", status="Active"),
+            _dated("WIP", "2025-01", status="In Progress"),
+        ]
+        by_status = self._section(projects).split("By status")[1]
+        assert _index_lines(by_status) == [
+            "- Active (1): Live",
+            "- In Progress (1): WIP",
+            "- Complete (5): all other projects",
+        ]
+        assert "P0" not in by_status
+
+    def test_status_tie_is_broken_by_first_appearance(self):
+        projects = [
+            _dated("A", "2025-01", status="Active"),
+            _dated("B", "2025-01", status="Complete"),
+        ]
+        by_status = self._section(projects).split("By status")[1]
+        assert _index_lines(by_status) == [
+            "- Complete (1): B",
+            "- Active (1): all other projects",
+        ]
+
+    def test_projects_without_a_status_get_their_own_line(self):
+        projects = [
+            _dated("A", "2025-01", status="Complete"),
+            _dated("B", "2025-01", status="Complete"),
+            _dated("C", "2025-01"),
+        ]
+        by_status = self._section(projects).split("By status")[1]
+        assert _index_lines(by_status) == [
+            "- No status (1): C",
+            "- Complete (2): all other projects",
+        ]
+
+    def test_empty_project_list_still_renders_the_heading(self):
+        section = self._section([])
+        assert section.startswith("## Project Index\n")
+        assert _index_lines(section) == []
+
+    def test_project_with_no_fields_does_not_raise(self):
+        section = self._section([{"title": "Bare"}])
+        assert "- No date (1): Bare" in section
+
+
+class TestProjectIndexInPrompt:
+    def test_section_follows_the_technology_index_and_precedes_testimonials(self):
+        from lambda_function import build_system_prompt
+        prompt = build_system_prompt()
+        positions = [
+            prompt.index("## Technology Index"),
+            prompt.index("## Project Index"),
+            prompt.index("## Testimonials from Colleagues"),
+        ]
+        assert positions == sorted(positions)
+        assert prompt.count("## Project Index") == 1
+
+    def test_each_project_renders_its_status_after_its_type(self):
+        from lambda_function import build_system_prompt
+        prompt = build_system_prompt()
+        assert "   Type: Academic\n   Status: Complete\n   Summary:" in prompt
+
+    def test_real_index_matches_the_data(self):
+        from lambda_function import build_project_index, load_knowledge_base
+        projects = load_knowledge_base()["projects"]
+        section = build_project_index(projects)
+        assert "- Feb 2025 (6):" in section
+        assert "- 2025 (14):" in section
+        assert "Featured (4):" in section
+        assert "- Complete (20): all other projects" in section
+        academic = [ln for ln in section.splitlines() if ln.startswith("- Academic (")]
+        assert len(academic) == 1 and academic[0].startswith("- Academic (3):")
+        long_type = [p["type"] for p in projects if p["type"].startswith("Independent Research")]
+        assert f"- {long_type[0]} (1): " in section
+        assert not any(ln.startswith("- Independent (10)") for ln in section.splitlines())
+
+
+SEABORN_PROJECTS = ["Electricity Consumption Analysis", "Wine Quality Analysis"]
+
+
+class TestSeabornIndexed:
+    def test_seaborn_lists_exactly_the_projects_that_name_it(self):
+        assert _real_index()["Seaborn"] == SEABORN_PROJECTS
+
+    @pytest.mark.parametrize(
+        ("tool", "count"),
+        [
+            ("NumPy", 4), ("Prefect", 1), ("Jupyter Notebook", 3), ("GitHub Pages", 1),
+            ("Google Analytics API", 1), ("Oura API", 1), ("mypy", 1), ("pre-commit", 1),
+            ("axe-core", 1), ("jsdom", 1), ("EditorConfig", 1), ("dplyr", 3), ("tidyr", 2),
+            ("readr", 3), ("stringr", 1), ("httr", 1), ("jsonlite", 1), ("gganimate", 1),
+            ("gridExtra", 1), ("geosphere", 1), ("usmap", 1), ("sf", 1), ("DT", 1), ("TSP", 1),
+        ],
+    )
+    def test_other_extra_tools_list_the_projects_that_name_them(self, tool, count):
+        assert len(_real_index()[tool]) == count
+
+    def test_generic_words_are_not_indexed_as_tools(self):
+        index = _real_index()
+        assert "cluster" not in index and "scales" not in index
+
+
+class TestInstructionCoversProjectIndex:
+    def test_sentence_routes_date_type_featured_and_status_questions_to_the_index(self):
+        from lambda_function import build_system_prompt
+        prompt = build_system_prompt()
+        assert (
+            "- When asked which or how many projects use a tool or language, or have a "
+            "given date, type, featured flag or status, answer from the Technology Index "
+            "above or the Project Index above: name exactly the projects listed there, "
+            "no more and no fewer. If the tool is not in the index, include only projects "
+            "whose Technologies line names it explicitly."
+        ) in prompt
 
 
 # --- Structured chat logging ---

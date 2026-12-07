@@ -227,6 +227,7 @@ class TestBuildRagPrompt:
             "## Skills (",
             "## Project Catalogue (",
             "## Technology Index",
+            "## Project Index",
             "## Testimonials from Colleagues",
             "## Retrieved Projects",
             "## Instructions",
@@ -265,6 +266,40 @@ class TestBuildRagPrompt:
         with_index, _ = self.build(lambda_module, real_kb, include_index=True)
         assert "## Technology Index" not in without
         assert index_section in with_index
+
+    @pytest.mark.parametrize("include_index", [False, True])
+    def test_project_index_is_in_the_prefix_for_both_arms_and_identical_to_production(
+        self, lambda_module, real_kb, include_index
+    ):
+        prompt = lambda_module.build_system_prompt(real_kb)
+        section = production_section(
+            prompt, "## Project Index", "\n\n## Testimonials from Colleagues"
+        )
+        prefix, suffix = self.build(lambda_module, real_kb, include_index=include_index)
+        assert section in prefix
+        assert "## Project Index" not in suffix
+        assert prefix.index("## Project Index") < prefix.index("## Testimonials from Colleagues")
+
+    def test_technology_index_precedes_the_project_index_in_the_prefix(
+        self, lambda_module, real_kb
+    ):
+        prefix, _ = self.build(lambda_module, real_kb, include_index=True)
+        assert prefix.index("## Technology Index") < prefix.index("## Project Index")
+
+    def test_project_index_heading_missing_from_production_is_rejected(
+        self, lambda_module, real_kb
+    ):
+        class Stripped:
+            @staticmethod
+            def build_system_prompt(kb):
+                return lambda_module.build_system_prompt(kb).replace(
+                    "## Project Index", "## Renamed"
+                )
+
+        with pytest.raises(ValueError, match="Project Index"):
+            build_rag_prompt(
+                Stripped, real_kb, [user("x")], top_k=1, include_index=False
+            )
 
     def test_suffix_has_the_top_k_documents_in_rank_order_and_no_others(
         self, lambda_module, tiny_kb
