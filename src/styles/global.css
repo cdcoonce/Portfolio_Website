@@ -1155,6 +1155,9 @@ a {
 
 .askai__input {
   flex: 1;
+  /* A flex child keeps its intrinsic width without this, so a wide default
+     input (Linux fonts) overflowed the row at phone widths. */
+  min-width: 0;
   font-family: var(--font-sans);
   font-size: var(--text-md);
   border: none;
