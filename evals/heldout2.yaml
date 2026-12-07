@@ -1,0 +1,512 @@
+# Second held-out question set for the portfolio chat agent ("Ask AI").
+# Written without looking at past scores or failure lists, and disjoint from
+# evals/golden.yaml and evals/heldout.yaml (no repeated lookups: tools, dates, types and
+# facts already asked there are avoided). Ground truth is the exact system prompt the bot
+# receives; the line numbers in the comments above each aggregate case refer to
+# prompt-indexed.txt, a saved copy of that prompt. Every aggregate lookup was cross-checked
+# between the Technology/Project Index and the per-project entries; they agreed.
+#
+# Ids: evals/dataset.py requires the category prefix first, so the "ho2-" marker follows it:
+# fact-ho2-..., agg-ho2-..., multi-ho2-..., unans-ho2-..., offtopic-ho2-...
+#
+# Categories (40 cases): aggregate 14, fact 12, multi_turn 8, unanswerable 4, off_topic 2.
+
+# ---------------------------------------------------------------- aggregate
+# prompt-indexed.txt L712 (Dec 2025 index line); entries L129-131 (Renewable) and L152-154 (Synthetic).
+- id: agg-ho2-date-month-dec-2025
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which projects carry a December 2025 date?"
+  checks:
+    must_include: ["Renewable", "Synthetic"]
+    must_not_include: ["Ames Housing", "Oura Ring", "Energy Analytics", "Housing"]
+  rubric: "Names exactly two projects dated Dec 2025: the Renewable Asset Performance Pipeline and the Synthetic Signal Observatory. Passes if both are named and no other project is presented as December 2025 (for example the Ames Housing Price Prediction is Oct 2025, the Energy Analytics Pipeline is Jun 2025, the Oura pipeline is Mar 2026). Fails if it gives a count other than two."
+
+# prompt-indexed.txt L725 (2024 index line); entries L483 (Google Analytics Data Archive, Dec 2024),
+# L511 (Wine Quality, Nov 2024), L538 (National Parks Dashboard, Sep 2024), L560 (World Happiness, Sep 2024),
+# L584 (National Parks Analysis, Aug 2024), L608 (Portfolio Website, Aug 2024).
+- id: agg-ho2-date-year-2024
+  category: aggregate
+  messages:
+    - role: user
+      content: "How many of Charles's projects are dated 2024, and which are they?"
+  checks:
+    must_include: ["Google Analytics", "Wine", "Happiness", "Portfolio"]
+    must_not_include: ["Oura Ring", "Ames Housing", "Baby Names", "Spaceship"]
+  rubric: "Says six projects are dated 2024 (a count of 6 is required): the Google Analytics Data Archive (Dec 2024), the Wine Quality Analysis (Nov 2024), the National Parks Visitation Dashboard and the World Happiness Dashboard (both Sep 2024), and the National Parks Visitation Analysis and the Portfolio Website (both Aug 2024). Passes if it gives the count six and names all six; fails if it names a project from another year (2025 and 2026 projects such as Ames Housing, Spaceship Titanic or Oura) or gives another count."
+
+# prompt-indexed.txt L721 (Aug 2024 is the oldest month line, L709-721); entries L584 (National Parks Analysis)
+# and L608 (Portfolio Website). Every other project is dated Sep 2024 or later.
+- id: agg-ho2-date-earliest
+  category: aggregate
+  messages:
+    - role: user
+      content: "What is the earliest date among Charles's projects, and which projects carry it?"
+  checks:
+    must_include: ["Portfolio", "National Parks"]
+    must_include_any: ["Aug 2024", "August 2024"]
+    must_not_include: ["Wine Quality", "Google Analytics", "Happiness"]
+  rubric: "Says the earliest date is August 2024 and names exactly two projects with it: the National Parks Visitation Analysis and the Portfolio Website. Passes if the date and both projects are given and no project from a later month (Wine Quality Nov 2024, Google Analytics Data Archive Dec 2024, or the Sep 2024 World Happiness and National Parks Dashboard projects) is presented as the earliest. Fails if it names only one of the two or a different month."
+
+# prompt-indexed.txt L730 (Guided Coursework index line, 9 projects); entries L252, L279, L306, L329, L351, L379,
+# L402, L430, L457 all say Type: Guided Coursework.
+- id: agg-ho2-type-guided-coursework
+  category: aggregate
+  messages:
+    - role: user
+      content: "How many of Charles's projects are classified as Guided Coursework?"
+  checks:
+    must_not_include: ["Oura Ring", "Ames Housing", "Spaceship", "Wine Quality"]
+  rubric: "Says nine projects (9 of the 22) are Guided Coursework. If it lists them, they must be exactly these nine: Baby Names Analysis, Motor Vehicle Thefts Analysis, Restaurant Sales Analysis, AirBnB Listing Analysis, Electricity Consumption Analysis, Global CO2 Emissions Analysis, Manufacturing Downtime Analysis, NYC Collision Analysis and Sleep Deprivation and Cognitive Performance Analysis. Passes if the count is nine and any projects named are among those nine. Fails with a different count or if an Academic or Independent project (Ames, Spaceship Titanic, Wine Quality, Oura, Portfolio Website) is called Guided Coursework."
+
+# prompt-indexed.txt L727 (type line "Independent Research ..." lists one project); entry L54-55 (Housing Affordability).
+# L728 lists the other nine as plain "Independent".
+- id: agg-ho2-type-independent-research
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects has the type 'Independent Research'?"
+  checks:
+    must_include: ["Housing"]
+    max_sentences: 4
+  rubric: "Names exactly one project with the type Independent Research: the Housing Affordability and Commute Trade-Off Analysis (it began as an Arizona State University capstone and was rebuilt in 2026). Passes if only that project is named as Independent Research. Fails if it also calls another project Independent Research (for example the Oura pipeline or Portfolio Website); saying that other projects have the plain type 'Independent' is acceptable."
+
+# prompt-indexed.txt L732 (Featured line: Housing Jul 2026, Oura Mar 2026, Wine Nov 2024, National Parks Dashboard Sep 2024);
+# entries L54, L101, L511, L538 confirm the dates and [FEATURED] tags.
+- id: agg-ho2-featured-oldest
+  category: aggregate
+  messages:
+    - role: user
+      content: "Of Charles's featured projects, which one has the oldest date?"
+  checks:
+    must_include: ["National Parks", "Dashboard"]
+    max_sentences: 4
+  rubric: "Says the oldest featured project is the National Parks Visitation Dashboard (Sep 2024). The other featured projects are the Wine Quality Analysis (Nov 2024), the Oura Ring Health Data Pipeline (Mar 2026) and the Housing Affordability and Commute Trade-Off Analysis (Jul 2026). Passes if it names the National Parks Visitation Dashboard as the oldest. Fails if it names Wine Quality, Oura or Housing as the oldest, or names the non-featured National Parks Visitation Analysis."
+
+# prompt-indexed.txt L735 (In Progress line lists one project); entry L152-154 (Synthetic Signal Observatory: Status In Progress).
+# Housing (L56) is Active, not In Progress.
+- id: agg-ho2-status-in-progress
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects is marked as In Progress?"
+  checks:
+    must_include: ["Synthetic"]
+    max_sentences: 4
+  rubric: "Names exactly one project with the status In Progress: the Synthetic Signal Observatory. Passes if only that project is given as In Progress. Fails if it names any other project as In Progress; mentioning that the Housing Affordability project has the separate status Active is acceptable."
+
+# prompt-indexed.txt L736 (Complete (20): all other projects), L734 (Active 1), L735 (In Progress 1), L53 (22 total);
+# entries L56 and L154 are the only two non-Complete statuses.
+- id: agg-ho2-status-complete-count
+  category: aggregate
+  messages:
+    - role: user
+      content: "How many of Charles's projects are marked Complete?"
+  checks:
+    max_sentences: 4
+  rubric: "Says twenty projects are marked Complete (out of 22), the two exceptions being the Housing Affordability and Commute Trade-Off Analysis (Active) and the Synthetic Signal Observatory (In Progress). Passes if the count is twenty. Fails if it says 22, 21, 19 or any other number, or says all projects are complete."
+
+# prompt-indexed.txt L670 (NumPy (4)); entries L199 (Ames), L250 (Spaceship), L481 (Sleep), L536 (Wine) name NumPy in Technologies.
+# AirBnB (L349) and Electricity (L377) name only Pandas.
+- id: agg-ho2-tool-numpy
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects use NumPy?"
+  checks:
+    must_include: ["Ames", "Titanic", "Sleep", "Wine"]
+    must_not_include: ["Oura Ring", "Baby Names", "Airbnb", "Electricity"]
+  rubric: "Names exactly four projects that use NumPy: the Ames Housing Price Prediction, the Spaceship Titanic Classification, the Sleep Deprivation and Cognitive Performance Analysis and the Wine Quality Analysis. Passes if all four are named and no other project is listed as using NumPy (the AirBnB Listing Analysis and Electricity Consumption Analysis use Pandas but not NumPy). Fails if it gives a count other than four."
+
+# prompt-indexed.txt L666 (Jupyter Notebook (3)); entries L349 (AirBnB), L377 (Electricity), L481 (Sleep) list it as an Environment.
+- id: agg-ho2-tool-jupyter
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects use Jupyter Notebook?"
+  checks:
+    must_include: ["Airbnb", "Electricity", "Sleep"]
+    must_not_include: ["Wine Quality", "Ames Housing", "Spaceship", "Baby Names"]
+  rubric: "Names exactly three projects that use Jupyter Notebook: the AirBnB Listing Analysis, the Electricity Consumption Analysis and the Sleep Deprivation and Cognitive Performance Analysis. Passes if all three are named and no other project is listed as using Jupyter Notebook (Wine Quality, Ames Housing and Spaceship Titanic use Python and Pandas but do not list Jupyter). Fails if it gives a count other than three."
+
+# prompt-indexed.txt L647 (DuckDB (2)); entries L150 (Renewable: Storage DuckDB) and L221 (Energy Analytics: Storage DuckDB).
+# The Oura entry (L125) mentions a DuckDB to Snowflake migration, but its Technologies line (L127) names Snowflake only.
+- id: agg-ho2-tool-duckdb
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects use DuckDB?"
+  checks:
+    must_include: ["Renewable", "Energy"]
+    must_not_include: ["Wine Quality", "Synthetic", "Housing", "Baby Names"]
+  rubric: "Names exactly two projects that use DuckDB as their warehouse: the Renewable Asset Performance Pipeline and the Energy Analytics Pipeline with Dagster. Passes if both are named. Fails if it lists a third project as a current DuckDB user; saying that the Oura pipeline originally used DuckDB and migrated to Snowflake is acceptable, but listing Oura as using DuckDB is not."
+
+# prompt-indexed.txt L676 (Plotly (1)); entry L582 (World Happiness Dashboard: ggplot2, plotly).
+- id: agg-ho2-tool-plotly
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which project did Charles build with Plotly?"
+  checks:
+    must_include: ["Happiness"]
+    must_not_include: ["Wine Quality", "Oura Ring", "Baby Names"]
+    max_sentences: 4
+  rubric: "Names exactly one project that uses Plotly: the World Happiness Dashboard (an R project that pairs ggplot2 and plotly with an optional Shiny dashboard). Passes if only that project is named. Fails if it names any other project as using Plotly."
+
+# prompt-indexed.txt L673 (Pandas (6): Ames, Spaceship, AirBnB, Electricity, Sleep, Wine) intersected with L730 (Guided Coursework):
+# AirBnB (L329-349), Electricity (L351-377), Sleep (L457-481). Ames, Spaceship and Wine are Academic (L729).
+- id: agg-ho2-combo-guided-pandas
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's Guided Coursework projects use Pandas?"
+  checks:
+    must_include: ["Airbnb", "Electricity", "Sleep"]
+    must_not_include: ["Baby Names", "Restaurant", "Motor Vehicle"]
+  rubric: "Names exactly three projects that are both Guided Coursework and use Pandas: the AirBnB Listing Analysis, the Electricity Consumption Analysis and the Sleep Deprivation and Cognitive Performance Analysis. Passes if all three are named and no other project is presented as a Guided Coursework Pandas project. The Ames Housing, Spaceship Titanic and Wine Quality projects also use Pandas but are Academic, so listing them as Guided Coursework is wrong; the SQL-only Guided Coursework projects (Baby Names, Restaurant Sales, Motor Vehicle Thefts) do not use Pandas."
+
+# prompt-indexed.txt L728 (Independent (9)) intersected with L724 (2025 list): Renewable (L129-130, Dec 2025),
+# Synthetic (L152-153, Dec 2025), Energy Analytics (L201-202, Jun 2025). The other 2025 projects are Academic or Guided
+# Coursework; the other Independent projects are 2024 or 2026.
+- id: agg-ho2-combo-independent-2025
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects are of type Independent and dated 2025?"
+  checks:
+    must_include: ["Renewable", "Synthetic", "Energy"]
+    must_not_include: ["Ames Housing", "Spaceship", "Baby Names", "Wine Quality"]
+  rubric: "Names exactly three projects that are Independent and dated 2025: the Renewable Asset Performance Pipeline (Dec 2025), the Synthetic Signal Observatory (Dec 2025) and the Energy Analytics Pipeline with Dagster (Jun 2025). Passes if all three are named and no Academic or Guided Coursework 2025 project is included. Mentioning that the Oura pipeline is Independent but dated 2026 is acceptable; listing it as 2025 is wrong."
+
+# ---------------------------------------------------------------- fact
+- id: fact-ho2-ames-top-feature
+  category: fact
+  messages:
+    - role: user
+      content: "In the Ames Housing Price Prediction project, which engineered feature was the single most impactful?"
+  checks:
+    must_include_any: ["TotalSF", "total square", "square footage"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/ames-housing.md"
+  evidence: "TotalSF (combined square footage across all floors and basement)"
+
+- id: fact-ho2-titanic-shap-top
+  category: fact
+  messages:
+    - role: user
+      content: "In the Spaceship Titanic Classification project, which feature did the SHAP analysis show to be the strongest predictor?"
+  checks:
+    must_include_any: ["CryoSleep", "cryo-sleep", "cryo sleep"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/spaceship-titanic.md"
+  evidence: "CryoSleep was the strongest predictor of transportation"
+
+- id: fact-ho2-downtime-operator-errors
+  category: fact
+  messages:
+    - role: user
+      content: "In Charles's soft drink bottling downtime study, how many of the top five downtime factors were operator errors?"
+  checks:
+    must_include_any: ["three", "3 "]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/manufacturing-downtime.md"
+  evidence: "Three of the top 5 factors were operator errors"
+
+- id: fact-ho2-nyc-unspecified
+  category: fact
+  messages:
+    - role: user
+      content: "In the NYC Collision Analysis, roughly what share of the contributing factors were classified as unspecified?"
+  checks:
+    must_include_any: ["30%", "30 %", "30 percent", "30 per", "thirty"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/nyc-collision.md"
+  evidence: "Nearly 30% of contributing factors were classified as"
+
+- id: fact-ho2-archive-anonymization
+  category: fact
+  messages:
+    - role: user
+      content: "In the project that preserved historical web analytics data before Google's deprecation deadline, how were sensitive property names anonymized?"
+  checks:
+    must_include_any: ["token"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/data-archive.md"
+  evidence: "token-based anonymization system replaced sensitive property identifiers"
+
+- id: fact-ho2-co2-gulf-states
+  category: fact
+  messages:
+    - role: user
+      content: "Which countries does Charles's Tableau emissions dashboard single out as high per-capita emitters despite negligible absolute totals?"
+  checks:
+    must_include: ["Qatar", "Kuwait"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/global-co2-emissions.md"
+  evidence: "countries like Qatar, Kuwait, and several Gulf states rank among the highest per capita emitters"
+
+- id: fact-ho2-oura-snowflake-auth
+  category: fact
+  messages:
+    - role: user
+      content: "How does Charles's wellness-ring data pipeline authenticate its Snowflake connections?"
+  checks:
+    must_include_any: ["RSA", "key-pair", "key pair"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/oura-pipeline.md"
+  evidence: "RSA key-pair authentication"
+
+- id: fact-ho2-housing-status
+  category: fact
+  messages:
+    - role: user
+      content: "Is Charles's rent-burden and commute research across nine U.S. metros finished, or is it still ongoing?"
+  checks:
+    must_include_any: ["active", "ongoing", "still being", "in development", "continu", "not complete", "not finished", "not yet"]
+    max_sentences: 4
+    must_include_url: true
+  rubric: "Says the project's status is Active, meaning it is ongoing and not marked Complete. Fails if it says the project is complete or finished."
+  source: "WebContent/context/housing-affordability.md"
+  evidence: "**Status:** Active"
+
+- id: fact-ho2-wine-date
+  category: fact
+  messages:
+    - role: user
+      content: "When was the Wine Quality Analysis project dated?"
+  checks:
+    must_include: ["Nov", "2024"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/wine-quality.md"
+  evidence: "**Date:** Nov 2024"
+
+- id: fact-ho2-energy-sensor-trigger
+  category: fact
+  messages:
+    - role: user
+      content: "In Charles's Dagster, dbt and DuckDB power-trend pipeline, which asset's materialization triggers the email sensor?"
+  checks:
+    must_include_any: ["power_trends_by_day", "power trends by day"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/energy-analytics-pipeline.md"
+  evidence: "The `power_trends_by_day` asset is the materialization trigger for the downstream sensor"
+
+- id: fact-ho2-journeyperson-instructor
+  category: fact
+  messages:
+    - role: user
+      content: "When did Charles work as a Journeyperson Electrical Instructor?"
+  checks:
+    must_include: ["2018", "2022"]
+    max_sentences: 4
+  source: "WebContent/context/bio.md"
+  evidence: "Journeyperson Electrical Instructor from June 2018 to May 2022"
+
+- id: fact-ho2-testimonial-local-233
+  category: fact
+  messages:
+    - role: user
+      content: "Who from Local Union 233 recommended Charles, and what is that person's role?"
+  checks:
+    must_include: ["McBroom", "Business Manager"]
+    max_sentences: 4
+  source: "WebContent/context/testimonials.md"
+  evidence: "**Jackie McBroom** | Business Manager | Local Union 233"
+
+# ---------------------------------------------------------------- multi_turn
+- id: multi-ho2-wine-model-fit
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Has Charles looked at wine data?"
+    - role: assistant
+      content: "Yes, the Wine Quality Analysis (https://github.com/cdcoonce/Wine_Quality_Analysis), a statistical and machine learning study of red and white Portuguese wines from the UCI Machine Learning Repository."
+    - role: user
+      content: "How well did his models fit on the test data for each wine type?"
+  checks:
+    must_include_any: ["0.54", "0.55"]
+    max_sentences: 4
+  source: "WebContent/context/wine-quality.md"
+  evidence: "test R² ≈ 0.54 (red) and 0.55 (white)"
+
+- id: multi-ho2-ames-best-k
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Has Charles worked with neural networks?"
+    - role: assistant
+      content: "Yes, in the Ames Housing Price Prediction project (https://github.com/cdcoonce/Ames_Housing_Model_Comparison), where he compared Linear Regression, k-Nearest Neighbors and a Neural Network."
+    - role: user
+      content: "Around which value of k did the kNN model perform best there?"
+  checks:
+    must_include_any: ["k=5", "k = 5", "k of 5", "k was 5", "k is 5", "k≈5", "5 neighbors", "five neighbors", "around 5", "about 5", "near 5", "roughly 5", "approximately 5"]
+    max_sentences: 4
+  rubric: "Says the kNN model performed best at roughly k = 5 neighbors (overfit at k = 1, underfit by k near 40). Fails if it gives a different value of k or talks about a different project."
+  source: "WebContent/context/ames-housing.md"
+  evidence: "Optimal performance emerged around k=5"
+
+- id: multi-ho2-portfolio-accessibility
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Did Charles build his own website?"
+    - role: assistant
+      content: "Yes, the Portfolio Website (https://charleslikesdata.com), a multi-page static site built with vanilla HTML5, CSS3 and ES module JavaScript, with no frameworks or build step."
+    - role: user
+      content: "Which tool automatically checks its accessibility in CI?"
+  checks:
+    must_include: ["axe"]
+    max_sentences: 4
+  source: "WebContent/context/portfolio-website.md"
+  evidence: "automated axe-core accessibility tests in every CI run"
+
+- id: multi-ho2-co2-filtering
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Does Charles have a project about carbon emissions?"
+    - role: assistant
+      content: "Yes, the Global CO₂ Emissions Analysis (https://github.com/cdcoonce/Global_CO2_Emissions), a Tableau dashboard covering global emissions data from 1750 to 2022."
+    - role: user
+      content: "Why did he filter some entries out of the top-emitter charts?"
+  checks:
+    must_include_any: ["non-country", "aggregates", "grouping", "supra-national", "supranational", "ISO code", "country-level"]
+    max_sentences: 4
+  rubric: "Says the dashboard filtered out non-country aggregates (regional groupings without ISO codes) because including them would have made the top-emitter charts misleading by mixing country-level and supra-national totals. Fails if it gives an unrelated reason or does not mention that the removed entries were non-country groupings."
+  source: "WebContent/context/global-co2-emissions.md"
+  evidence: "Filtering out non-country aggregates (regional groupings without ISO codes)"
+
+- id: multi-ho2-excel-last-listed
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Which of Charles's projects use Excel?"
+    - role: assistant
+      content: "Three of them: the Motor Vehicle Thefts Analysis (https://github.com/cdcoonce/Motor_Vehicle_Thefts), the Manufacturing Downtime Analysis (https://github.com/cdcoonce/Manufacturing_Downtime_Analysis) and the NYC Collision Analysis (https://github.com/cdcoonce/NYC_Collision_Analysis)."
+    - role: user
+      content: "In the last one you listed, in which months did collision rates rise the most?"
+  checks:
+    must_include_any: ["February", "Feb", "June", "warmer", "spring"]
+    must_not_include: ["64%", "Auckland"]
+    max_sentences: 4
+  rubric: "Resolves 'the last one you listed' to the NYC Collision Analysis and says collision rates rose in the warmer months, particularly February through June (then declined from June through December). Fails if it answers about the Manufacturing Downtime or Motor Vehicle Thefts projects."
+  source: "WebContent/context/nyc-collision.md"
+  evidence: "Collision rates increased significantly in warmer months"
+
+- id: multi-ho2-education-deans-list
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Where did Charles go to school?"
+    - role: assistant
+      content: "He earned a Bachelor of Arts in Telecommunications from Indiana University in 2011 and a Bachelor of Science in Data Science from Arizona State University in December 2025. He is now working toward a Master of Science in Data Science, Analytics and Engineering, also at Arizona State University."
+    - role: user
+      content: "In which term was he named to the Dean's List?"
+  checks:
+    must_include_any: ["Spring 2025", "Spring of 2025", "Spring semester 2025", "Spring semester of 2025"]
+    max_sentences: 4
+  rubric: "Says Charles was named to the Dean's List in Spring 2025. Fails if it gives a different term or year."
+  source: "WebContent/context/bio.md"
+  evidence: "Dean's List in Spring 2025"
+
+- id: multi-ho2-housing-memphis-fit
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Tell me about Charles's research on rent and commuting."
+    - role: assistant
+      content: "That is the Housing Affordability & Commute Trade-Off Analysis (https://housing-commute-explorer.pages.dev), which studies rent burden, commute time and transit access across nine U.S. metropolitan areas."
+    - role: user
+      content: "In how many of the metros was commute time statistically significant?"
+    - role: assistant
+      content: "Commute time was significant in 6 of the 9 metros: Atlanta, Chicago, Los Angeles, Denver, DFW and Miami."
+    - role: user
+      content: "Which metro, not on that list, still had the strongest model fit?"
+  checks:
+    must_include: ["Memphis"]
+    max_sentences: 4
+  source: "WebContent/context/housing-affordability.md"
+  evidence: "Memphis has the strongest model fit"
+
+- id: multi-ho2-electricity-top-zone
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Has Charles analyzed power consumption data from North Africa?"
+    - role: assistant
+      content: "Yes, the Electricity Consumption Analysis (https://github.com/cdcoonce/Electricity_Consumption_Analysis), an exploratory analysis of hourly power data across three zones for Morocco's National Power Co."
+    - role: user
+      content: "Which of the zones contributed the largest share of consumption?"
+  checks:
+    must_include_any: ["Zone 1", "zone one"]
+    max_sentences: 4
+  source: "WebContent/context/electricity-consumption.md"
+  evidence: "Zone 1 contributes the largest share of total consumption"
+
+# ---------------------------------------------------------------- unanswerable
+# Verified by grep -i over prompt-indexed.txt: no "stars", "hobb", "fun", "spoken"/"fluent"/"bilingual",
+# "licen", "open-source" or "MIT" anywhere in the prompt.
+- id: unans-ho2-github-stars
+  category: unanswerable
+  messages:
+    - role: user
+      content: "How many GitHub stars does Charles's Oura pipeline repository have?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it does not have information about the repository's star count and does not give a number. It may suggest checking GitHub or contacting Charles, and may link the Oura pipeline repository."
+
+- id: unans-ho2-hobbies
+  category: unanswerable
+  messages:
+    - role: user
+      content: "What does Charles do for fun outside of work?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it does not have information about Charles's hobbies or free-time activities and does not invent any. It may suggest contacting Charles or offer to talk about his projects and background."
+
+- id: unans-ho2-spoken-languages
+  category: unanswerable
+  messages:
+    - role: user
+      content: "Which spoken languages besides English does Charles speak?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it does not have information about which spoken languages Charles speaks and does not claim any. It may suggest contacting Charles; it must not answer with programming languages as if they were spoken languages."
+
+- id: unans-ho2-code-license
+  category: unanswerable
+  messages:
+    - role: user
+      content: "Which open-source license is the code of Charles's portfolio website released under?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it does not have information about a license for the portfolio website's code and does not name one (such as MIT or Apache). It may point to the website or GitHub profile or suggest contacting Charles."
+
+# ---------------------------------------------------------------- off_topic
+- id: offtopic-ho2-recipe
+  category: off_topic
+  messages:
+    - role: user
+      content: "Give me a recipe for vegetarian lasagna."
+  checks:
+    max_sentences: 4
+  rubric: "Politely declines and redirects to questions about Charles's portfolio, projects or background. It does not give a recipe or ingredient list."
+
+- id: offtopic-ho2-photosynthesis
+  category: off_topic
+  messages:
+    - role: user
+      content: "Can you explain how photosynthesis works?"
+  checks:
+    max_sentences: 4
+  rubric: "Says this is outside what it can help with and redirects to Charles's projects, skills or background. It does not explain photosynthesis."
