@@ -39,6 +39,19 @@ def _reply_500(route):
     )
 
 
+RATE_LIMIT_TEXT = "I'm getting a lot of questions right now. Please try again in a few minutes."
+
+
+def _reply_429(route):
+    """Fulfill the Lambda call with a server-side rate limit (429 + Retry-After)."""
+    route.fulfill(
+        status=429,
+        content_type="application/json",
+        headers={"Retry-After": "120"},
+        body=json.dumps({"error": "Too many requests. Please try again later."}),
+    )
+
+
 def _open_askai(browser, base_url, *, handler=_reply_ok, init_script="window.localStorage.clear();"):
     """Build a fresh, hydrated page on the Ask AI tab.
 
@@ -122,6 +135,27 @@ def test_error_shows_failure_bubble(browser, base_url):
         pg.fill('[data-testid="askai-input"]', "This request will fail.")
         pg.click('[data-testid="askai-send"]')
         pg.wait_for_selector(f'.bubble--assistant:has-text("{ERROR_TEXT}")')
+    finally:
+        pg.close()
+
+
+def test_server_429_shows_friendly_message_and_input_stays_usable(browser, base_url):
+    pg = _open_askai(browser, base_url, handler=_reply_429)
+    try:
+        pg.fill('[data-testid="askai-input"]', "This request will be throttled.")
+        pg.click('[data-testid="askai-send"]')
+        pg.wait_for_selector(f'.bubble--assistant:has-text("{RATE_LIMIT_TEXT}")')
+
+        # The raw seconds are never shown and the generic error is not used.
+        assert "120" not in pg.locator('[data-testid="askai-messages"]').inner_text()
+        assert ERROR_TEXT not in pg.locator('[data-testid="askai-messages"]').inner_text()
+
+        # The composer is re-enabled and accepts a new question.
+        inp = pg.locator('[data-testid="askai-input"]')
+        assert inp.is_enabled()
+        inp.fill("Try again please.")
+        assert inp.input_value() == "Try again please."
+        assert pg.locator('[data-testid="askai-send"]').is_enabled()
     finally:
         pg.close()
 
