@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any
 
 DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5"
-JUDGE_MAX_TOKENS = 512
+JUDGE_MAX_TOKENS = 1024
 
 JUDGE_SYSTEM_PROMPT = (
     "You grade one answer from a portfolio-website chat assistant.\n"
