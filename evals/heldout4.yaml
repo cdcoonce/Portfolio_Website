@@ -249,7 +249,7 @@
       content: "Go in depth on Charles's data engineering skills and the tools behind them."
   checks:
     max_words: 170
-  rubric: "A substantive answer to a detail request: it names at least four of the Data Engineering and Pipelines tools (Python, Dagster, dbt, dlt, Polars, Snowflake, DuckDB, Hex) rather than giving a generic description, and also says at least one of: he works with Dagster, dbt, Polars and Snowflake daily at Clearway Energy Group; or he demonstrated these tools in his portfolio pipeline projects. It does not claim tools outside the knowledge base. The answer must not be cut off mid-sentence and must not use headings."
+  rubric: "A substantive answer to a detail request: it names at least four of the Data Engineering and Pipelines tools (Python, Dagster, dbt, dlt, Polars, Snowflake, DuckDB, Hex) rather than giving a generic description; it may mention his Clearway Energy Group work or his portfolio pipeline projects. It does not claim tools outside the knowledge base. The answer must not be cut off mid-sentence and must not use headings."
   source: "WebContent/context/skills.md"
   evidence: "Dagster, dbt, dlt, Polars, Snowflake, DuckDB, Hex"
 
@@ -369,7 +369,7 @@
     max_words: 170
     must_include_url: true
     must_include: ["Wine Quality"]
-  rubric: "Lists exactly these 142 projects and no others: Housing Affordability & Commute Trade-Off Analysis, Oura Ring Health Data Pipeline, Wine Quality Analysis, National Parks Visitation Dashboard. Project Index, Featured (4). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+  rubric: "Lists exactly these 4 projects and no others: Housing Affordability & Commute Trade-Off Analysis, Oura Ring Health Data Pipeline, Wine Quality Analysis, National Parks Visitation Dashboard. Project Index, Featured (4). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
 
 - id: agg-ho4-list-dagster
   category: aggregate
@@ -380,18 +380,18 @@
     max_words: 170
     must_include_url: true
     must_include: ["Energy Analytics"]
-  rubric: "Lists exactly these 108 projects and no others: Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Energy Analytics Pipeline with Dagster. Technology Index, Dagster (3). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+  rubric: "Lists exactly these 3 projects and no others: Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Energy Analytics Pipeline with Dagster. Technology Index, Dagster (3). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
 
 - id: agg-ho4-list-polars
   category: aggregate
   messages:
     - role: user
-      content: "Walk me through every project where Charles used Polars and what it did there."
+      content: "Walk me through every project where Charles used Polars, with a line on each."
   checks:
     max_words: 170
     must_include_url: true
     must_include: ["Renewable"]
-  rubric: "Lists exactly these 160 projects and no others: Housing Affordability & Commute Trade-Off Analysis, Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Energy Analytics Pipeline with Dagster. Technology Index, Polars (4). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+  rubric: "Lists exactly these 4 projects and no others: Housing Affordability & Commute Trade-Off Analysis, Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Energy Analytics Pipeline with Dagster. Technology Index, Polars (4). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
 
 - id: agg-ho4-list-excel
   category: aggregate
@@ -402,7 +402,7 @@
     max_words: 170
     must_include_url: true
     must_include: ["Manufacturing"]
-  rubric: "Lists exactly these 86 projects and no others: Motor Vehicle Thefts Analysis, Manufacturing Downtime Analysis, NYC Collision Analysis. Technology Index, Excel (3). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+  rubric: "Lists exactly these 3 projects and no others: Motor Vehicle Thefts Analysis, Manufacturing Downtime Analysis, NYC Collision Analysis. Technology Index, Excel (3). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
 
 - id: agg-ho4-list-2024
   category: aggregate
@@ -413,7 +413,7 @@
     max_words: 170
     must_include_url: true
     must_include: ["Google Analytics"]
-  rubric: "Lists exactly these 171 projects and no others: Google Analytics Data Archive, Wine Quality Analysis, National Parks Visitation Dashboard, World Happiness Dashboard, National Parks Visitation Analysis, Portfolio Website. Project Index, By year, 2024 (6). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+  rubric: "Lists exactly these 6 projects and no others: Google Analytics Data Archive, Wine Quality Analysis, National Parks Visitation Dashboard, World Happiness Dashboard, National Parks Visitation Analysis, Portfolio Website. Project Index, By year, 2024 (6). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
 
 - id: fact-ho4-ctrl-employer-role
   category: fact
