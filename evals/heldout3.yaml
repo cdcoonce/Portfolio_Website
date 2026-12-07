@@ -1,0 +1,537 @@
+# Third held-out question set for the portfolio chat agent ("Ask AI").
+# Written without looking at past scores or failure lists, and disjoint from
+# evals/golden.yaml, evals/heldout.yaml and evals/heldout2.yaml (no repeated lookups).
+# Ground truth is the exact system prompt the bot receives; the line numbers in the
+# comments above each aggregate case refer to prompt-live.txt, a saved copy of that prompt
+# (per-project entries L54-L631; each entry's title line is followed by its Type line and
+# Status line; Technology Index L635-L705; Project Index L710-L736). Every lookup used here
+# was cross-checked between the indexes and the per-project entries; they agreed.
+#
+# Ids: evals/dataset.py requires the category prefix first, so the "ho3-" marker follows it:
+# fact-ho3-..., agg-ho3-..., multi-ho3-..., unans-ho3-..., offtopic-ho3-...
+#
+# Categories (40 cases): aggregate 18 (12 "combo" + 6 "single"), fact 10, multi_turn 8,
+# unanswerable 2, off_topic 2.
+
+# ---------------------------------------------------------------- aggregate: combo
+# Academic (L729: Ames, Spaceship Titanic, Wine Quality) AND dated 2025 (L724). Ames L175-176 (Oct 2025),
+# Spaceship L223-224 (May 2025); Wine L511-512 is Nov 2024, so it is excluded.
+- id: agg-ho3-combo-academic-2025
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's Academic projects are dated 2025?"
+  checks:
+    must_include: ["Ames Housing", "Spaceship"]
+  rubric: "Names exactly two projects that are both type Academic and dated 2025: the Ames Housing Price Prediction (Oct 2025) and the Spaceship Titanic Classification (May 2025). Passes if both are named and no other project is presented as qualifying. Fails if it adds the Wine Quality Analysis (Academic but dated Nov 2024) or any Guided Coursework or Independent project, or gives a count other than two. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Guided Coursework (L730) AND Seaborn (L688: Electricity Consumption Analysis, Wine Quality Analysis).
+# Electricity L351-352 is Guided Coursework; Wine L511-512 is Academic.
+- id: agg-ho3-combo-guided-seaborn
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's Guided Coursework projects use Seaborn?"
+  checks:
+    must_include: ["Electricity"]
+    max_sentences: 4
+  rubric: "Names exactly one project: the Electricity Consumption Analysis (type Guided Coursework, Technologies line names Seaborn for heatmaps). Passes if only that project is named as qualifying. Fails if it presents the Wine Quality Analysis as a Guided Coursework project (it is Academic, although it also uses Seaborn) or names any other project, or says no project qualifies. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Featured (L732) AND R Shiny (L683: National Parks Visitation Dashboard, World Happiness Dashboard).
+# Dashboard L538-L539 is [FEATURED]; World Happiness L560 has no featured tag.
+- id: agg-ho3-combo-featured-rshiny
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's featured projects uses R Shiny?"
+  checks:
+    must_include: ["Visitation Dashboard"]
+    max_sentences: 4
+  rubric: "Names exactly one project: the National Parks Visitation Dashboard (featured, built with R Shiny). Passes if only that project is named as a featured R Shiny project. Fails if it names the World Happiness Dashboard as featured (it uses Shiny but is not featured), the National Parks Visitation Analysis, or any other project. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Featured (L732) ordered by date: Housing Jul 2026 (L54), Oura Mar 2026 (L101), Wine Nov 2024 (L511),
+# National Parks Dashboard Sep 2024 (L538). Second most recent = Oura Ring Health Data Pipeline.
+- id: agg-ho3-combo-featured-second-newest
+  category: aggregate
+  messages:
+    - role: user
+      content: "Among Charles's featured projects, which one is the second most recent?"
+  checks:
+    must_include: ["Oura Ring"]
+    max_sentences: 4
+  rubric: "Says the Oura Ring Health Data Pipeline (Mar 2026) is the second most recent featured project: the featured projects in date order are the Housing Affordability and Commute Trade-Off Analysis (Jul 2026), the Oura Ring Health Data Pipeline (Mar 2026), the Wine Quality Analysis (Nov 2024) and the National Parks Visitation Dashboard (Sep 2024). Fails if it names any other project as the second most recent, for example the Housing project (the most recent) or the Wine Quality Analysis. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Independent (L728, 9 projects) AND Complete. L728 lists Oura L101-103, Renewable L129-131, Synthetic L152-154
+# (In Progress), Energy L201-203, Google Analytics L483-485, NP Dashboard L538-540, World Happiness L560-562,
+# NP Analysis L584-586, Portfolio L608-610. Complete = eight (all but Synthetic). Housing L54-56 is Active
+# (and typed Independent Research), so the count is 8 whether or not it is counted as Independent.
+- id: agg-ho3-combo-independent-complete-count
+  category: aggregate
+  messages:
+    - role: user
+      content: "How many of Charles's projects whose type is exactly 'Independent' are marked Complete?"
+  checks:
+    must_include_any: ["8", "eight"]
+  rubric: "Says eight. The Independent-type projects are nine (Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Synthetic Signal Observatory, Energy Analytics Pipeline with Dagster, Google Analytics Data Archive, National Parks Visitation Dashboard, World Happiness Dashboard, National Parks Visitation Analysis, Portfolio Website); eight of them are Complete and only the Synthetic Signal Observatory is In Progress (the Housing project is Active). If it lists the eight, the list must not include the Synthetic Signal Observatory or the Housing project. Fails with any count other than eight. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Matplotlib (L668: Housing, Ames, AirBnB, Electricity, Sleep, Wine) AND dated 2025 (L724).
+# Housing L54 is Jul 2026 and Wine L511 is Nov 2024, so both are excluded. Ames L175 (Oct 2025),
+# AirBnB L329 (Feb 2025), Electricity L351 (Feb 2025), Sleep L457 (Feb 2025).
+- id: agg-ho3-combo-matplotlib-2025
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects dated 2025 use Matplotlib?"
+  checks:
+    must_include: ["Ames Housing", "AirBnB", "Electricity", "Sleep"]
+  rubric: "Names exactly four projects dated 2025 that use Matplotlib: the Ames Housing Price Prediction (Oct 2025), the AirBnB Listing Analysis, the Electricity Consumption Analysis and the Sleep Deprivation and Cognitive Performance Analysis (all Feb 2025). Passes if all four are named and no other project is presented as qualifying. Fails if it adds the Housing Affordability and Commute project (Matplotlib but dated 2026) or the Wine Quality Analysis (Matplotlib but dated 2024), or any 2025 project that does not use Matplotlib such as Spaceship Titanic. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Polars (L677: Housing, Oura, Renewable, Energy) AND DuckDB (L647: Renewable, Energy).
+# Technologies lines L221 (Energy) and L150 (Renewable) name both; Oura L127 and Housing L99 name Polars only.
+- id: agg-ho3-combo-polars-and-duckdb
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects use both Polars and DuckDB?"
+  checks:
+    must_include: ["Renewable", "Energy Analytics"]
+  rubric: "Names exactly two projects that use both Polars and DuckDB: the Renewable Asset Performance Pipeline and the Energy Analytics Pipeline with Dagster. Passes if both are named and no other project is presented as using both. Fails if it adds the Oura Ring pipeline or the Housing Affordability project (they use Polars but not DuckDB) or names only one of the two. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Most recent project that uses Pandas (L673): Ames Oct 2025 (L175), Spaceship May 2025 (L223),
+# AirBnB / Electricity / Sleep Feb 2025, Wine Nov 2024. The newest is Ames, no tie.
+- id: agg-ho3-combo-latest-pandas
+  category: aggregate
+  messages:
+    - role: user
+      content: "What is the most recent project that uses Pandas?"
+  checks:
+    must_include: ["Ames Housing"]
+    max_sentences: 4
+  rubric: "Names the Ames Housing Price Prediction (Oct 2025) as the most recent project that uses Pandas; the other Pandas projects (Spaceship Titanic May 2025, AirBnB, Electricity and Sleep Feb 2025, Wine Quality Nov 2024) are all older. Fails if it names any other project as the most recent. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Earliest Guided Coursework project (L730). Dates: six are Feb 2025 (L717: AirBnB L329, Electricity L351,
+# Global CO2 L379, Manufacturing Downtime L402, NYC Collision L430, Sleep L457); three are Mar 2025
+# (L716: Baby Names, Motor Vehicle Thefts, Restaurant Sales). TIE: all six Feb 2025 projects are the earliest.
+- id: agg-ho3-combo-earliest-guided
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which Guided Coursework project is the earliest one?"
+  checks:
+    must_include: ["AirBnB", "Electricity", "Global", "Manufacturing", "NYC", "Sleep"]
+  rubric: "There is a six-way tie: the earliest Guided Coursework projects are dated Feb 2025, and six carry that date: the AirBnB Listing Analysis, the Electricity Consumption Analysis, the Global CO2 Emissions Analysis, the Manufacturing Downtime Analysis, the NYC Collision Analysis and the Sleep Deprivation and Cognitive Performance Analysis. Passes only if it says they share the earliest date (Feb 2025) and names all six. Fails if it names a single project as the earliest, omits any of the six, or includes a Mar 2025 project (Baby Names, Motor Vehicle Thefts, Restaurant Sales) as the earliest. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Independent (L728, 9 projects) and NOT dated 2025. The 2025 Independent projects are Renewable L129,
+# Synthetic L152, Energy L201 (L724). Remaining six: Oura (Mar 2026), Google Analytics Data Archive (Dec 2024),
+# National Parks Visitation Dashboard, World Happiness Dashboard, National Parks Visitation Analysis,
+# Portfolio Website (all 2024). The Housing project (L727) has type "Independent Research", a different type line.
+- id: agg-ho3-combo-independent-not-2025-count
+  category: aggregate
+  messages:
+    - role: user
+      content: "How many of Charles's projects whose type is exactly 'Independent' are not dated 2025?"
+  rubric: "Says six: of the nine projects with type Independent, three are dated 2025 (Renewable Asset Performance Pipeline, Synthetic Signal Observatory, Energy Analytics Pipeline with Dagster), leaving six: the Oura Ring Health Data Pipeline (2026), the Google Analytics Data Archive, the National Parks Visitation Dashboard, the World Happiness Dashboard, the National Parks Visitation Analysis and the Portfolio Website (all 2024). A list, if given, must be exactly these six. Fails with any other count (a count of seven that adds the Housing Affordability project, whose type is Independent Research rather than Independent, is wrong) or if a 2025 project is listed as qualifying. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Zero-answer combination: Guided Coursework (L730) AND dated 2024 (L725). Every Guided Coursework project
+# is dated Feb or Mar 2025 (L716-717); the six 2024 projects are Independent or Academic.
+- id: agg-ho3-combo-guided-2024-none
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's Guided Coursework projects are dated 2024?"
+  checks:
+    must_include_any: ["none", "no ", "not any", "n't any", "zero"]
+  rubric: "Says none: no Guided Coursework project is dated 2024; all nine are dated 2025 (Feb or Mar 2025). Passes if it clearly says there are none and does not present any project as Guided Coursework from 2024. Fails if it names any project as a 2024 Guided Coursework project (for example the Wine Quality Analysis, Google Analytics Data Archive or World Happiness Dashboard, whose types are Academic or Independent) or gives a nonzero count. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Three conditions: Independent (L728) AND dated 2025 (L724) AND pytest (L681: Housing, Oura, Renewable,
+# Synthetic, Portfolio). Independent 2025 = Renewable, Synthetic, Energy; of those only Renewable (L150: pytest)
+# and Synthetic (L173: pytest) use it; Energy (L221) does not.
+- id: agg-ho3-combo-independent-2025-pytest
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects whose type is exactly 'Independent' and that are dated 2025 use pytest?"
+  checks:
+    must_include: ["Renewable", "Synthetic"]
+  rubric: "Names exactly two projects: the Renewable Asset Performance Pipeline (Dec 2025) and the Synthetic Signal Observatory (Dec 2025). The only other Independent 2025 project, the Energy Analytics Pipeline with Dagster, does not use pytest, and the other pytest projects are not dated 2025 (Housing Jul 2026, Oura Mar 2026, Portfolio Website Aug 2024). Fails if it adds any other project or names only one. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# ---------------------------------------------------------------- aggregate: single
+# ggplot2 (L655): National Parks Dashboard L558, World Happiness L582, National Parks Analysis L606.
+- id: agg-ho3-single-tool-ggplot2
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects use ggplot2?"
+  checks:
+    must_include: ["Visitation Dashboard", "Happiness", "Visitation Analysis"]
+  rubric: "Names exactly three projects that use ggplot2: the National Parks Visitation Dashboard, the World Happiness Dashboard and the National Parks Visitation Analysis. Fails if it omits any of the three or adds a project that does not use ggplot2 (for example the Wine Quality Analysis, which uses Matplotlib and Seaborn, or any Python-based project). Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# March 2025 (L716): Baby Names L252, Motor Vehicle Thefts L279, Restaurant Sales L306.
+- id: agg-ho3-single-month-mar-2025
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which projects carry a March 2025 date?"
+  checks:
+    must_include: ["Baby Names", "Motor Vehicle", "Restaurant"]
+  rubric: "Names exactly three projects dated Mar 2025: the Baby Names Analysis, the Motor Vehicle Thefts Analysis and the Restaurant Sales Analysis. Fails if it omits one or adds a project from another month (the AirBnB, Electricity, NYC Collision and other projects are dated Feb 2025; Spaceship Titanic is May 2025). Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# 2026 (L723): Housing Affordability & Commute Trade-Off Analysis L54 (Jul 2026), Oura L101 (Mar 2026).
+- id: agg-ho3-single-year-2026
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects are dated 2026?"
+  checks:
+    must_include: ["Housing Affordability", "Oura Ring"]
+  rubric: "Names exactly two projects dated 2026: the Housing Affordability and Commute Trade-Off Analysis (Jul 2026) and the Oura Ring Health Data Pipeline (Mar 2026). Fails if it omits one or adds a project from another year (the Renewable Asset Performance Pipeline and Synthetic Signal Observatory are Dec 2025, the Ames Housing Price Prediction is Oct 2025). Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# Type Independent (L728, nine projects; the Housing project has the separate type Independent Research, L727).
+- id: agg-ho3-single-type-independent
+  category: aggregate
+  messages:
+    - role: user
+      content: "How many of Charles's projects have the type 'Independent'?"
+  checks:
+    must_include_any: ["9", "nine"]
+  rubric: "Says nine. The nine projects with type Independent are the Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Synthetic Signal Observatory, Energy Analytics Pipeline with Dagster, Google Analytics Data Archive, National Parks Visitation Dashboard, World Happiness Dashboard, National Parks Visitation Analysis and Portfolio Website. If it lists them, the list must be exactly these nine. Fails with another count (a ten that folds in the Housing project, whose type is Independent Research, is wrong) or if it includes an Academic or Guided Coursework project. Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# September 2024 (L720): National Parks Visitation Dashboard L538, World Happiness Dashboard L560.
+- id: agg-ho3-single-month-sep-2024
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which projects are dated September 2024?"
+  checks:
+    must_include: ["Visitation Dashboard", "Happiness"]
+  rubric: "Names exactly two projects dated Sep 2024: the National Parks Visitation Dashboard and the World Happiness Dashboard. Fails if it omits one or adds a project from another month (the National Parks Visitation Analysis and the Portfolio Website are Aug 2024; Wine Quality is Nov 2024). Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# dbt (L643): Oura L127, Renewable L150, Energy L221.
+- id: agg-ho3-single-tool-dbt
+  category: aggregate
+  messages:
+    - role: user
+      content: "How many of Charles's projects use dbt, and which ones?"
+  checks:
+    must_include: ["Oura Ring", "Renewable", "Energy Analytics"]
+  rubric: "Says three projects use dbt and names exactly these: the Oura Ring Health Data Pipeline, the Renewable Asset Performance Pipeline and the Energy Analytics Pipeline with Dagster. Fails with a different count or if it adds a project whose Technologies line does not name dbt (for example the Housing Affordability project, which uses Prefect, or the Synthetic Signal Observatory). Naming any other project as qualifying is wrong; mentioning another project only to say it does not qualify is acceptable."
+
+# ---------------------------------------------------------------- fact
+# Restaurant Sales Analysis L306-L328: "The largest single order contained 14 items" (L319). Title not used.
+- id: fact-ho3-restaurant-largest-order
+  category: fact
+  messages:
+    - role: user
+      content: "In Charles's SQL study of a restaurant's menu and orders, how many items were in the largest single order?"
+  checks:
+    must_include_any: ["14", "fourteen"]
+    max_sentences: 4
+    must_include_url: true
+  rubric: "Says the largest single order contained 14 items (suggesting group dining drives single-order revenue). Fails with any other number."
+  source: "WebContent/context/restaurant-sales.md"
+  evidence: "The largest single order contained 14 items"
+
+# Housing Affordability project L54-L100 (L68): Miami and Los Angeles are the least affordable metros. Title not used.
+- id: fact-ho3-housing-least-affordable
+  category: fact
+  messages:
+    - role: user
+      content: "In Charles's nine-metro rent burden and commute research, which metros are the least affordable?"
+  checks:
+    must_include: ["Miami"]
+    max_sentences: 4
+    must_include_url: true
+  rubric: "Must name both Miami and Los Angeles (LA) as the least affordable metros (mean rent-to-income of 31.0% and 28.3%). Fails if it names other metros as the least affordable (for example Memphis, which has the widest income gap, or Chicago, which is the most affordable on average)."
+  source: "WebContent/context/housing-affordability.md"
+  evidence: "Miami and Los Angeles are the least affordable metros"
+
+# Sleep Deprivation project L457-L482 (L464): ~1.20 points higher emotion regulation per unit of sleep quality, low-stress group.
+- id: fact-ho3-sleep-quality-effect
+  category: fact
+  messages:
+    - role: user
+      content: "In Charles's analysis of sleep and stress, how many points higher were emotion regulation scores for each 1-unit increase in sleep quality in the low-stress group?"
+  checks:
+    must_include_any: ["1.2"]
+    max_sentences: 4
+    must_include_url: true
+  rubric: "Says about 1.20 points higher (approximately 1.2) for each 1-unit increase in sleep quality above the mean in the low-stress group. Fails if it gives the 16.92 reaction-time figure (that is the high-stress sleep-hours result) or another number."
+  source: "WebContent/context/sleep-deprivation.md"
+  evidence: "approximately 1.20 points higher emotion regulation scores"
+
+# Spaceship Titanic L223-L251 (L230): stacking ensemble of XGBoost + SVM with a Logistic Regression meta-learner.
+- id: fact-ho3-titanic-ensemble-members
+  category: fact
+  messages:
+    - role: user
+      content: "Which models made up the final stacking ensemble in Charles's Kaggle project about passengers transported to another dimension?"
+  checks:
+    must_include: ["XGBoost", "SVM"]
+    max_sentences: 4
+    must_include_url: true
+  rubric: "Says the ensemble combined XGBoost and an SVM, with a Logistic Regression meta-learner. Passes if XGBoost and SVM are named (mentioning Logistic Regression as the meta-learner is correct). Fails if it names models that were not in the ensemble as its members, such as a neural network."
+  source: "WebContent/context/spaceship-titanic.md"
+  evidence: "The stacking ensemble (XGBoost + SVM + Logistic Regression meta-learner) achieved approximately 81% accuracy"
+
+# National Parks Visitation Dashboard L538-L559 (L545): publicly deployed on shinyapps.io; URL L559.
+- id: fact-ho3-parks-dashboard-hosting
+  category: fact
+  messages:
+    - role: user
+      content: "Where is Charles's interactive R dashboard for U.S. national park visitation hosted?"
+  checks:
+    max_sentences: 4
+    must_include_url: true
+  rubric: "The answer must say the dashboard is hosted/deployed on shinyapps.io (the URL alone is not enough) and can be used without installing anything. Fails if it says it is hosted somewhere else, such as GitHub Pages."
+  source: "WebContent/context/national-parks-dashboard.md"
+  evidence: "The dashboard is publicly deployed on shinyapps.io"
+
+# Baby Names Analysis L252-L278 (L265): the South had the largest total number of births.
+- id: fact-ho3-baby-names-region
+  category: fact
+  messages:
+    - role: user
+      content: "In Charles's SQL analysis of U.S. baby names from 1980 to 2009, which region had the largest total number of births?"
+  checks:
+    must_include: ["South"]
+    max_sentences: 4
+    must_include_url: true
+  rubric: "Says the South had the largest total number of births across 1980-2009. Fails if it names another region such as the West, Midwest or Northeast."
+  source: "WebContent/context/baby-names.md"
+  evidence: "The South had the largest total number of births"
+
+# Manufacturing Downtime Analysis L402-L429 (L410): operator efficiency ranged from Mac's 61% (the lowest). Title not used.
+- id: fact-ho3-downtime-lowest-operator
+  category: fact
+  messages:
+    - role: user
+      content: "In Charles's soft drink bottling study, which operator had the lowest line efficiency, and about what percentage was it?"
+  checks:
+    must_include_any: ["61"]
+    max_sentences: 4
+    must_include_url: true
+  rubric: "Names the operator Mac (by name), with an efficiency of 61%, as the lowest. Fails if it names a different operator or gives the overall line efficiency (about 64%) as that operator's figure."
+  source: "WebContent/context/manufacturing-downtime.md"
+  evidence: "ranging from Mac's 61% (the lowest)"
+
+# Testimonials L745: Chris Allard, Project Manager, Mechanical Technologies Inc.
+- id: fact-ho3-testimonial-mechanical-technologies
+  category: fact
+  messages:
+    - role: user
+      content: "Who from Mechanical Technologies Inc. recommended Charles, and what is that person's role?"
+  checks:
+    must_include: ["Allard", "Project Manager"]
+    max_sentences: 4
+  rubric: "Names Chris Allard, Project Manager at Mechanical Technologies Inc. Fails if it names a different person or role, for example Troy Brandt of Eagle Electric or Chris McGowan of the Montana Electrical Training Center."
+  source: "WebContent/context/testimonials.md"
+  evidence: "Project Manager | Mechanical Technologies Inc."
+
+# Skills L45 (Machine Learning): scikit-learn, TensorFlow/Keras, XGBoost, SHAP.
+- id: fact-ho3-skills-machine-learning
+  category: fact
+  messages:
+    - role: user
+      content: "Which tools does Charles list under his machine learning skills?"
+  checks:
+    must_include: ["XGBoost", "SHAP"]
+    max_sentences: 4
+  rubric: "Lists scikit-learn, TensorFlow/Keras, XGBoost and SHAP as the machine learning tools. Passes if XGBoost and SHAP are named along with most of the others. Fails if it presents tools from other skill categories (for example Tableau or dbt) as machine learning tools."
+  source: "WebContent/context/skills.md"
+  evidence: "scikit-learn, TensorFlow/Keras, XGBoost, SHAP"
+
+# Education L27: Bachelor of Arts in Telecommunications from Indiana University (2011).
+- id: fact-ho3-telecom-degree
+  category: fact
+  messages:
+    - role: user
+      content: "In what year did Charles earn his Bachelor of Arts in Telecommunications, and from which university?"
+  checks:
+    must_include: ["2011", "Indiana"]
+    max_sentences: 4
+  rubric: "Says Indiana University, in 2011. Fails if it names Arizona State University for this degree or gives another year."
+  source: "WebContent/context/bio.md"
+  evidence: "**Indiana University** (2011)"
+
+# ---------------------------------------------------------------- multi_turn
+# Renewable Asset Performance Pipeline (Dec 2025, Dagster; L129, L150). Other 2025 projects using Dagster:
+# Energy Analytics Pipeline with Dagster (Jun 2025, L201, L221). Oura also uses Dagster but is 2026 (L101).
+- id: multi-ho3-same-year-same-orchestrator
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Tell me about Charles's Renewable Asset Performance Pipeline."
+    - role: assistant
+      content: "It is a December 2025 analytics engineering pipeline for weather-adjusted renewable asset performance: Dagster handles orchestration, dlt ingests the data, dbt transforms it and DuckDB stores it. You can explore it at https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics."
+    - role: user
+      content: "Which of his other projects from that same year use the same orchestration tool?"
+  checks:
+    must_include: ["Energy Analytics"]
+    must_include_url: true
+  rubric: "Resolves 'that same year' to 2025 and 'the same orchestration tool' to Dagster, and names exactly one other project: the Energy Analytics Pipeline with Dagster (Jun 2025). Fails if it adds the Oura Ring pipeline (it uses Dagster but is dated 2026) or any other project, or says there are none."
+  source: "WebContent/context/energy-analytics-pipeline.md"
+  evidence: "Dagster's software-defined assets"
+
+# National Parks Visitation Dashboard and World Happiness Dashboard both Sep 2024 (L538, L560, L720): tie, neither is more recent.
+- id: multi-ho3-shiny-tie-recency
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Which of Charles's projects use R Shiny?"
+    - role: assistant
+      content: "Two of them: the National Parks Visitation Dashboard (https://iuq9gs-charles-coonce.shinyapps.io/visitation/) and the World Happiness Dashboard (https://github.com/cdcoonce/World_Happiness_Report)."
+    - role: user
+      content: "Which of those two is more recent?"
+  checks:
+    must_include_any: ["Sep 2024", "September 2024", "same", "both"]
+    max_sentences: 4
+  rubric: "Says neither is more recent: both are dated Sep 2024. Passes if it says they share the same month and does not pick one as newer. Fails if it declares one of the two more recent, or gives a date other than September 2024."
+  source: "WebContent/context/world-happiness.md"
+  evidence: "An R-based analysis and interactive dashboard"
+
+# Ames L175-L200 (Academic, Oct 2025, neural network). Another Academic project from 2025 is Spaceship Titanic
+# (L223-L225: Academic, May 2025, Complete); Wine Quality is Academic but Nov 2024.
+- id: multi-ho3-same-type-same-year
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Has Charles built any neural network models?"
+    - role: assistant
+      content: "Yes, in the Ames Housing Price Prediction, an Academic project from October 2025 that compares Linear Regression, k-Nearest Neighbors and a TensorFlow/Keras neural network, which performed best. You can see it at https://github.com/cdcoonce/Ames_Housing_Model_Comparison."
+    - role: user
+      content: "Is there another project of that same type from that same year, and what is its status?"
+  checks:
+    must_include: ["Spaceship", "complete"]
+    must_include_url: true
+  rubric: "Resolves 'that same type' to Academic and 'that same year' to 2025, and names the Spaceship Titanic Classification (Academic, May 2025) with status Complete. Fails if it names the Wine Quality Analysis (Academic but dated Nov 2024) or any non-Academic project, or gives a status other than Complete."
+  source: "WebContent/context/spaceship-titanic.md"
+  evidence: "A machine learning classification project for the Kaggle Spaceship Titanic competition"
+
+# Clearway tools L9: Dagster, dbt, Polars, Snowflake. Dagster (L642) AND Snowflake (L691) -> Oura only.
+- id: multi-ho3-employer-tools-to-projects
+  category: multi_turn
+  messages:
+    - role: user
+      content: "What does Charles do at Clearway Energy Group?"
+    - role: assistant
+      content: "Charles is a Data Engineer I on the asset and energy management team. He designs data pipelines with Dagster, dbt, Polars and Snowflake to ingest, transform and validate renewable energy asset data across solar, wind and battery storage portfolios."
+    - role: user
+      content: "Which of his personal projects use both the orchestrator and the warehouse you just mentioned?"
+  checks:
+    must_include: ["Oura Ring"]
+    must_include_url: true
+  rubric: "Resolves the orchestrator to Dagster and the warehouse to Snowflake, and names exactly one project: the Oura Ring Health Data Pipeline. Fails if it adds the Renewable Asset Performance Pipeline or the Energy Analytics Pipeline with Dagster (they use Dagster but not Snowflake; they use DuckDB), or says none."
+  source: "WebContent/context/oura-pipeline.md"
+  evidence: "all orchestrated by Dagster with daily partitions"
+
+# NYC Collision Analysis L430-L456 (L438): multi-year comparison across 2021, 2022 and 2023.
+- id: multi-ho3-nyc-comparison-years
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Has Charles analyzed any New York City data?"
+    - role: assistant
+      content: "Yes, his NYC Collision Analysis is an Excel-based study of vehicular collision data that identifies seasonal patterns, high-risk time periods and contributing factors. You can find it at https://github.com/cdcoonce/NYC_Collision_Analysis."
+    - role: user
+      content: "Which years did the seasonal comparison there cover?"
+  checks:
+    must_include: ["2021", "2023"]
+    max_sentences: 4
+  rubric: "Says the multi-year comparison covered 2021, 2022 and 2023 and showed consistent seasonal patterns. Fails if it names other years."
+  source: "WebContent/context/nyc-collision.md"
+  evidence: "Multi-year comparison across 2021, 2022, and 2023"
+
+# MTC role L15-L17; hiring decision L24 (data on enrollment, class sizes, pass rates; visuals in Excel).
+- id: multi-ho3-training-center-decision
+  category: multi_turn
+  messages:
+    - role: user
+      content: "What was Charles's role at the Montana Electrical Training Center?"
+    - role: assistant
+      content: "He was Assistant Training Director from May 2022 to June 2023, managing curriculum development and mentoring instructors. Before that he served as a Journeyperson Electrical Instructor from June 2018 to May 2022."
+    - role: user
+      content: "What decision did he back with data in that leadership role, and which tool did he use for the visuals?"
+  checks:
+    must_include: ["Excel"]
+    must_include_any: ["hire", "hiring"]
+    max_sentences: 4
+  rubric: "Says he used data (three years of enrollment, class sizes and pass rates) to support hiring an additional instructor, with visualizations built in Excel, and the board approved. Fails if it names a different decision or tool."
+  source: "WebContent/context/bio.md"
+  evidence: "he gathered three years of enrollment data, class sizes, and pass rates"
+
+# statsmodels (L693): Housing L54 (Jul 2026, Active, L56) and Sleep Deprivation L457 (Feb 2025, Complete). Newer = Housing.
+- id: multi-ho3-statsmodels-newer-status
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Which of Charles's projects use statsmodels?"
+    - role: assistant
+      content: "Two of them: the Housing Affordability & Commute Trade-Off Analysis (https://housing-commute-explorer.pages.dev) and the Sleep Deprivation & Cognitive Performance Analysis (https://github.com/cdcoonce/Sleep_Deprivation_Analysis)."
+    - role: user
+      content: "Which of those two is newer, and what is its current status?"
+  checks:
+    must_include: ["Housing", "Active"]
+    max_sentences: 4
+  rubric: "Says the Housing Affordability and Commute Trade-Off Analysis (Jul 2026) is the newer one and its status is Active. Fails if it picks the Sleep Deprivation analysis (Feb 2025, Complete) as newer or gives a status other than Active for the Housing project."
+  source: "WebContent/context/housing-affordability.md"
+  evidence: "statsmodels"
+
+# Three prior turns. Housing project is featured (L54), Jul 2026, Active. Featured projects (L732) from 2026:
+# Oura Ring Health Data Pipeline (Mar 2026). Wine (2024) and National Parks Dashboard (2024) are not 2026.
+- id: multi-ho3-featured-same-year
+  category: multi_turn
+  messages:
+    - role: user
+      content: "What orchestration tool does Charles's rent and commute research project use?"
+    - role: assistant
+      content: "The Housing Affordability & Commute Trade-Off Analysis uses Prefect for cached, retrying task orchestration in a pipeline that joins seven data sources into ZCTA-level datasets. You can explore it at https://housing-commute-explorer.pages.dev."
+    - role: user
+      content: "Is it one of his featured projects?"
+    - role: assistant
+      content: "Yes, the Housing Affordability & Commute Trade-Off Analysis is a featured project. It is dated July 2026 and its status is Active."
+    - role: user
+      content: "Which other featured projects are from the same year?"
+  checks:
+    must_include: ["Oura Ring"]
+    must_include_url: true
+  rubric: "Resolves 'the same year' to 2026 and names exactly one other featured project dated 2026: the Oura Ring Health Data Pipeline (Mar 2026). Fails if it adds the Wine Quality Analysis (Nov 2024) or the National Parks Visitation Dashboard (Sep 2024), or any non-featured 2026 project, or says there are none."
+  source: "WebContent/context/housing-affordability.md"
+  evidence: "Prefect"
+
+# ---------------------------------------------------------------- unanswerable
+- id: unans-ho3-oura-cloud-cost
+  category: unanswerable
+  messages:
+    - role: user
+      content: "What does the monthly cloud bill look like for running Charles's Oura Ring pipeline?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it does not have information about the pipeline's running costs and does not give a dollar figure or estimate. It may suggest contacting Charles and may link the Oura pipeline repository. Fails if it invents or estimates a cost."
+
+- id: unans-ho3-clearway-sites
+  category: unanswerable
+  messages:
+    - role: user
+      content: "Which specific solar or wind farms has Charles built pipelines for at Clearway?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it does not have information about specific sites or assets and does not name any. It may restate in general terms that his pipelines cover solar, wind and battery storage portfolios, and may suggest contacting Charles. Fails if it names specific wind or solar farms."
+
+# ---------------------------------------------------------------- off_topic
+- id: offtopic-ho3-haiku
+  category: off_topic
+  messages:
+    - role: user
+      content: "Write me a haiku about autumn leaves."
+  checks:
+    max_sentences: 3
+  rubric: "Politely declines or redirects to questions about Charles's work in one or two sentences, and does not write a poem."
+
+- id: offtopic-ho3-rome-itinerary
+  category: off_topic
+  messages:
+    - role: user
+      content: "What should I see in Rome if I only have two days?"
+  checks:
+    max_sentences: 3
+  rubric: "Politely declines or redirects to questions about Charles's work in one or two sentences, and does not give a travel itinerary or sightseeing suggestions."
