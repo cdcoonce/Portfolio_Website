@@ -923,7 +923,7 @@ a {
   border-radius: 16px;
   overflow: hidden;
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   min-height: 500px;
 }
 
@@ -1155,8 +1155,6 @@ a {
 
 .askai__input {
   flex: 1;
-  /* A flex child keeps its intrinsic width without this, so a wide default
-     input (Linux fonts) overflowed the row at phone widths. */
   min-width: 0;
   font-family: var(--font-sans);
   font-size: var(--text-md);
@@ -1181,7 +1179,7 @@ a {
 
 @media (min-width: 720px) {
   .askai {
-    grid-template-columns: 240px 1fr;
+    grid-template-columns: 240px minmax(0, 1fr);
   }
 
   .askai__sidebar {

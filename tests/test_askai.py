@@ -194,3 +194,36 @@ def test_header_sublabel_says_grounded_not_trained(browser, base_url):
         assert "Trained" not in pg.locator('[data-testid="askai"]').inner_text()
     finally:
         pg.close()
+
+
+def test_panel_stays_inside_card_at_mobile_width_with_wide_font(browser, base_url):
+    """The card's grid track must not grow past the card (clipped content).
+
+    A wide font stands in for platforms whose fallback fonts are wider, so
+    the check does not depend on the machine's installed fonts.
+    """
+    pg = browser.new_page(viewport={"width": 375, "height": 812})
+    pg.route("**/*.on.aws/**", _reply_ok)
+    pg.add_init_script("window.localStorage.clear();")
+    pg.goto(base_url)
+    wait_hydrated(pg)
+    switch_tab(pg, "ai")
+    try:
+        pg.add_style_tag(content="* { font-family: 'Courier New', monospace !important; }")
+        pg.wait_for_timeout(300)
+        card = pg.locator(".askai").bounding_box()
+        assert card is not None
+        card_right = card["x"] + card["width"]
+        for selector in (
+            ".askai__sidebar",
+            ".askai__panel",
+            ".askai__input-row",
+            '[data-testid="askai-input"]',
+            '[data-testid="askai-send"]',
+            '[data-testid="askai-privacy"]',
+        ):
+            box = pg.locator(selector).first.bounding_box()
+            assert box is not None, selector
+            assert box["x"] + box["width"] <= card_right + 0.5, (selector, box, card)
+    finally:
+        pg.close()
