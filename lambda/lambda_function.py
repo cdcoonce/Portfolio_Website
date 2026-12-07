@@ -7,6 +7,8 @@ portfolio context, and returns the response.
 import json
 import logging
 import re
+import time
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -16,6 +18,7 @@ logger.setLevel(logging.INFO)
 import anthropic
 
 MAX_MESSAGE_LENGTH = 1000
+LOGGED_QUESTION_LENGTH = 1000
 
 
 # --- Error hierarchy with HTTP status semantics ---
@@ -337,6 +340,39 @@ class ChatRequest:
             )
 
 
+@dataclass(frozen=True)
+class ChatReply:
+    """Assistant text plus the metadata worth logging.
+
+    Parameters
+    ----------
+    text : str
+        Assistant response text.
+    model : str
+        Model that produced the response.
+    stop_reason : str | None
+        Why generation stopped, if reported.
+    input_tokens, output_tokens : int
+        Billed token counts.
+    cache_read_input_tokens, cache_creation_input_tokens : int
+        Prompt-cache token counts.
+    """
+
+    text: str
+    model: str
+    stop_reason: str | None
+    input_tokens: int
+    output_tokens: int
+    cache_read_input_tokens: int
+    cache_creation_input_tokens: int
+
+
+def _usage_count(usage: Any, name: str) -> int:
+    """Read a token count from a usage object; missing or None counts as 0."""
+    value = getattr(usage, name, None)
+    return value if value is not None else 0
+
+
 class ChatAgent:
     """Injectable LLM orchestrator — no patching needed in tests.
 
@@ -365,8 +401,8 @@ class ChatAgent:
         self._model = model
         self._max_tokens = max_tokens
 
-    def reply(self, request: ChatRequest) -> str:
-        """Send messages to Claude, return assistant text.
+    def respond(self, request: ChatRequest) -> "ChatReply":
+        """Send messages to Claude, return the reply text with usage metadata.
 
         Parameters
         ----------
@@ -375,8 +411,9 @@ class ChatAgent:
 
         Returns
         -------
-        str
-            Assistant response text.
+        ChatReply
+            Assistant text plus model, stop reason, and token usage. Usage
+            fields missing or None on the response count as 0.
 
         Raises
         ------
@@ -398,9 +435,44 @@ class ChatAgent:
         # Filter for TextBlock — future-proof against ToolUseBlock
         for block in response.content:
             if getattr(block, "type", None) == "text":
-                return block.text
+                usage = getattr(response, "usage", None)
+                return ChatReply(
+                    text=block.text,
+                    model=getattr(response, "model", None) or self._model,
+                    stop_reason=getattr(response, "stop_reason", None),
+                    input_tokens=_usage_count(usage, "input_tokens"),
+                    output_tokens=_usage_count(usage, "output_tokens"),
+                    cache_read_input_tokens=_usage_count(
+                        usage, "cache_read_input_tokens"
+                    ),
+                    cache_creation_input_tokens=_usage_count(
+                        usage, "cache_creation_input_tokens"
+                    ),
+                )
 
         raise EmptyResponseError("API returned no text content")
+
+    def reply(self, request: ChatRequest) -> str:
+        """Send messages to Claude, return assistant text.
+
+        Parameters
+        ----------
+        request : ChatRequest
+            Validated conversation request.
+
+        Returns
+        -------
+        str
+            Assistant response text.
+
+        Raises
+        ------
+        ApiError
+            If the Anthropic API call fails.
+        EmptyResponseError
+            If the API returns no text content.
+        """
+        return self.respond(request).text
 
 
 def create_default_agent() -> ChatAgent:
@@ -439,6 +511,74 @@ def build_response(status_code: int, body: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def build_chat_log(
+    *,
+    status: int,
+    outcome: str,
+    latency_ms: int,
+    request_id: str | None,
+    request: ChatRequest | None = None,
+    reply: ChatReply | None = None,
+    error: Exception | None = None,
+) -> dict[str, Any]:
+    """Build the structured log record for one chat request.
+
+    Only the last user message is recorded as the question; the answer text,
+    earlier turns, and anything from the Lambda event are never included.
+
+    Parameters
+    ----------
+    status : int
+        HTTP status code returned.
+    outcome : str
+        One of ``ok``, ``request_error``, ``empty_response``, ``api_error``,
+        ``internal_error``.
+    latency_ms : int
+        Wall time of the handler body in milliseconds.
+    request_id : str | None
+        Lambda request ID.
+    request : ChatRequest | None
+        The parsed request, if parsing succeeded.
+    reply : ChatReply | None
+        The model reply, on success.
+    error : Exception | None
+        The exception, on failure.
+
+    Returns
+    -------
+    dict[str, Any]
+        JSON-serializable record.
+    """
+    record: dict[str, Any] = {
+        "event": "chat_request",
+        "status": status,
+        "outcome": outcome,
+        "latency_ms": latency_ms,
+        "request_id": request_id,
+    }
+    if request is not None:
+        question = request.messages[-1]["content"]
+        record["message_count"] = len(request.messages)
+        record["question"] = question[:LOGGED_QUESTION_LENGTH]
+        record["question_chars"] = len(question)
+    if reply is not None:
+        record.update(
+            model=reply.model,
+            stop_reason=reply.stop_reason,
+            truncated=reply.stop_reason == "max_tokens",
+            input_tokens=reply.input_tokens,
+            output_tokens=reply.output_tokens,
+            cache_read_input_tokens=reply.cache_read_input_tokens,
+            cache_creation_input_tokens=reply.cache_creation_input_tokens,
+            answer_chars=len(reply.text),
+        )
+    if error is not None:
+        record["error_type"] = type(error).__name__
+        if isinstance(error, RequestError):
+            record["error"] = str(error)
+    return record
+
+
 _default_agent: ChatAgent | None = None
 
 
@@ -452,7 +592,7 @@ def handler_with_agent(
     event : dict
         Lambda Function URL event.
     context : Any
-        Lambda context object (unused).
+        Lambda context object (``aws_request_id`` is logged if present).
     agent : ChatAgent
         Injected chat agent for LLM calls.
 
@@ -469,21 +609,45 @@ def handler_with_agent(
     if method != "POST":
         return build_response(405, {"error": "Method not allowed"})
 
+    started = time.perf_counter()
+    request: ChatRequest | None = None
+    reply: ChatReply | None = None
+    error: Exception | None = None
     try:
         request = ChatRequest.from_body(event.get("body"))
-        assistant_text = agent.reply(request)
-        return build_response(200, {"response": assistant_text})
+        reply = agent.respond(request)
+        outcome = "ok"
+        response = build_response(200, {"response": reply.text})
     except RequestError as e:
-        return build_response(400, {"error": str(e)})
-    except EmptyResponseError:
+        error, outcome = e, "request_error"
+        response = build_response(400, {"error": str(e)})
+    except EmptyResponseError as e:
+        error, outcome = e, "empty_response"
         logger.error("Empty response from AI")
-        return build_response(502, {"error": "Empty response from AI"})
+        response = build_response(502, {"error": "Empty response from AI"})
     except ApiError as e:
+        error, outcome = e, "api_error"
         logger.error("AI service error: %s", e, exc_info=True)
-        return build_response(502, {"error": "AI service error"})
+        response = build_response(502, {"error": "AI service error"})
     except Exception as e:
+        error, outcome = e, "internal_error"
         logger.exception("Unexpected %s: %s", type(e).__name__, e)
-        return build_response(500, {"error": "Internal server error"})
+        response = build_response(500, {"error": "Internal server error"})
+
+    try:
+        record = build_chat_log(
+            status=response["statusCode"],
+            outcome=outcome,
+            latency_ms=int((time.perf_counter() - started) * 1000),
+            request_id=getattr(context, "aws_request_id", None),
+            request=request,
+            reply=reply,
+            error=error,
+        )
+        logger.info(json.dumps(record, ensure_ascii=False))
+    except Exception:
+        logger.exception("chat log failed")
+    return response
 
 
 def handler(event: dict, context: Any) -> dict[str, Any]:

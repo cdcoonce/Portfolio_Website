@@ -1,6 +1,7 @@
 """Tests for the chat agent Lambda function."""
 
 import json
+import logging
 import sys
 from pathlib import Path
 
@@ -20,8 +21,10 @@ class FakeTextBlock:
 class FakeResponse:
     """Mimics anthropic Message response."""
 
-    def __init__(self, content: list) -> None:
+    def __init__(self, content: list, **extra) -> None:
         self.content = content
+        for name, value in extra.items():
+            setattr(self, name, value)
 
 
 class FakeMessages:
@@ -573,3 +576,392 @@ class TestIndexExcludedTools:
         assert "- Python (" not in index_section
         assert "- Polars (" in index_section
 
+
+
+# --- Structured chat logging ---
+
+ANSWER_TEXT = "SECRET-ANSWER-TEXT about Charles"
+EARLIER_TURN = "EARLIER-USER-TURN-MARKER"
+FINAL_QUESTION = "Which projects use dbt? \u00e9\u00e8"
+PLANTED_IP = "203.0.113.77"
+PLANTED_HEADER = "PLANTED-HEADER-VALUE"
+FAKE_API_KEY = "sk-ant-FAKE-KEY-123"
+
+
+class FakeUsage:
+    def __init__(self, **fields) -> None:
+        for name, value in fields.items():
+            setattr(self, name, value)
+
+
+class RecordingClient:
+    """Returns a configurable response and records create() kwargs."""
+
+    def __init__(self, response) -> None:
+        self.messages = self
+        self.response = response
+        self.calls: list[dict] = []
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        return self.response
+
+
+def _full_response(stop_reason: str | None = "end_turn", text: str = ANSWER_TEXT):
+    return FakeResponse(
+        [FakeTextBlock(text)],
+        model="claude-fake-model",
+        stop_reason=stop_reason,
+        usage=FakeUsage(
+            input_tokens=11,
+            output_tokens=22,
+            cache_read_input_tokens=33,
+            cache_creation_input_tokens=44,
+        ),
+    )
+
+
+def _post_event(body) -> dict:
+    return {
+        "requestContext": {
+            "http": {"method": "POST", "sourceIp": PLANTED_IP},
+        },
+        "headers": {"x-planted": PLANTED_HEADER, "x-api-key": FAKE_API_KEY},
+        "body": body if isinstance(body, str) or body is None else json.dumps(body),
+    }
+
+
+class FakeContext:
+    aws_request_id = "req-123"
+
+
+def _run(client, body, caplog, context=None, event=None):
+    from lambda_function import ChatAgent, handler_with_agent
+
+    agent = ChatAgent(client=client, system_prompt="sys", model="claude-fake-model")
+    caplog.set_level(logging.INFO)
+    result = handler_with_agent(
+        event if event is not None else _post_event(body),
+        context if context is not None else FakeContext(),
+        agent,
+    )
+    return result
+
+
+def _chat_records(caplog) -> list[dict]:
+    records = []
+    for rec in caplog.records:
+        message = rec.getMessage()
+        if message.startswith("{") and '"chat_request"' in message:
+            records.append(json.loads(message))
+    return records
+
+
+def _only_record(caplog) -> dict:
+    records = _chat_records(caplog)
+    assert len(records) == 1
+    return records[0]
+
+
+class TestChatAgentRespond:
+    def _request(self):
+        from lambda_function import ChatRequest
+        return ChatRequest([{"role": "user", "content": "hi"}])
+
+    def test_respond_fills_reply_from_response_and_usage(self):
+        from lambda_function import ChatAgent, ChatReply
+        agent = ChatAgent(client=RecordingClient(_full_response("max_tokens")),
+                          system_prompt="sys")
+        reply = agent.respond(self._request())
+        assert reply == ChatReply(
+            text=ANSWER_TEXT,
+            model="claude-fake-model",
+            stop_reason="max_tokens",
+            input_tokens=11,
+            output_tokens=22,
+            cache_read_input_tokens=33,
+            cache_creation_input_tokens=44,
+        )
+
+    def test_chat_reply_is_frozen(self):
+        import dataclasses
+        from lambda_function import ChatAgent
+        agent = ChatAgent(client=RecordingClient(_full_response()), system_prompt="s")
+        reply = agent.respond(self._request())
+        with pytest.raises(dataclasses.FrozenInstanceError):
+            reply.text = "x"
+
+    def test_missing_usage_and_stop_reason_default(self):
+        from lambda_function import ChatAgent
+        agent = ChatAgent(client=FakeClient(["hello"]), system_prompt="s")
+        reply = agent.respond(self._request())
+        assert reply.stop_reason is None
+        assert (reply.input_tokens, reply.output_tokens) == (0, 0)
+        assert (reply.cache_read_input_tokens, reply.cache_creation_input_tokens) == (0, 0)
+
+    def test_none_usage_fields_count_as_zero(self):
+        from lambda_function import ChatAgent
+        response = FakeResponse(
+            [FakeTextBlock("hi")],
+            usage=FakeUsage(input_tokens=5, output_tokens=None,
+                            cache_read_input_tokens=None),
+        )
+        agent = ChatAgent(client=RecordingClient(response), system_prompt="s")
+        reply = agent.respond(self._request())
+        assert reply.input_tokens == 5
+        assert reply.output_tokens == 0
+        assert reply.cache_read_input_tokens == 0
+        assert reply.cache_creation_input_tokens == 0
+
+    def test_respond_passes_same_arguments_to_client(self):
+        from lambda_function import ChatAgent
+        client = RecordingClient(_full_response())
+        agent = ChatAgent(client=client, system_prompt="sys prompt",
+                          model="m-1", max_tokens=77)
+        request = self._request()
+        agent.respond(request)
+        assert client.calls == [{
+            "model": "m-1",
+            "max_tokens": 77,
+            "system": "sys prompt",
+            "messages": request.messages,
+        }]
+
+    def test_reply_still_returns_str(self):
+        from lambda_function import ChatAgent
+        agent = ChatAgent(client=RecordingClient(_full_response()), system_prompt="s")
+        result = agent.reply(self._request())
+        assert isinstance(result, str)
+        assert result == ANSWER_TEXT
+
+    def test_respond_raises_same_errors(self):
+        from lambda_function import ApiError, ChatAgent, EmptyResponseError
+        with pytest.raises(EmptyResponseError):
+            ChatAgent(client=FakeEmptyClient(), system_prompt="s").respond(self._request())
+        with pytest.raises(ApiError):
+            ChatAgent(client=FakeErrorClient(), system_prompt="s").respond(self._request())
+
+
+class TestChatLogSuccess:
+    def test_success_record_has_every_field(self, caplog):
+        _run(RecordingClient(_full_response()), {"message": FINAL_QUESTION}, caplog)
+        record = _only_record(caplog)
+        assert record["event"] == "chat_request"
+        assert record["status"] == 200
+        assert record["outcome"] == "ok"
+        assert isinstance(record["latency_ms"], int) and record["latency_ms"] >= 0
+        assert record["request_id"] == "req-123"
+        assert record["message_count"] == 1
+        assert record["question"] == FINAL_QUESTION
+        assert record["question_chars"] == len(FINAL_QUESTION)
+        assert record["model"] == "claude-fake-model"
+        assert record["stop_reason"] == "end_turn"
+        assert record["truncated"] is False
+        assert record["input_tokens"] == 11
+        assert record["output_tokens"] == 22
+        assert record["cache_read_input_tokens"] == 33
+        assert record["cache_creation_input_tokens"] == 44
+        assert record["answer_chars"] == len(ANSWER_TEXT)
+        assert "error_type" not in record
+
+    def test_example_line_is_printed(self, caplog, capsys):
+        _run(RecordingClient(_full_response()), {"message": "hello"}, caplog)
+        line = [r.getMessage() for r in caplog.records if '"chat_request"' in r.getMessage()][0]
+        print("EXAMPLE:", line)
+        assert "\n" not in line
+
+    def test_missing_usage_logs_zeros(self, caplog):
+        _run(FakeClient(["hi"]), {"message": "q"}, caplog)
+        record = _only_record(caplog)
+        assert record["input_tokens"] == 0
+        assert record["output_tokens"] == 0
+        assert record["cache_read_input_tokens"] == 0
+        assert record["cache_creation_input_tokens"] == 0
+        assert record["stop_reason"] is None
+        assert record["truncated"] is False
+
+    def test_truncated_true_for_max_tokens(self, caplog):
+        _run(RecordingClient(_full_response("max_tokens")), {"message": "q"}, caplog)
+        record = _only_record(caplog)
+        assert record["truncated"] is True
+        assert record["stop_reason"] == "max_tokens"
+
+    def test_request_id_none_without_context_attribute(self, caplog):
+        _run(RecordingClient(_full_response()), {"message": "q"}, caplog, context=object())
+        assert _only_record(caplog)["request_id"] is None
+
+    def test_question_is_last_user_message_only_and_counts_sent_messages(self, caplog):
+        body = {"messages": [
+            {"role": "user", "content": EARLIER_TURN},
+            {"role": "assistant", "content": "prior assistant reply"},
+            {"role": "user", "content": FINAL_QUESTION},
+        ]}
+        _run(RecordingClient(_full_response()), body, caplog)
+        record = _only_record(caplog)
+        assert record["question"] == FINAL_QUESTION
+        assert record["message_count"] == 3
+
+    def test_message_count_is_after_truncation(self, caplog):
+        messages = [
+            {"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"}
+            for i in range(14)
+        ] + [{"role": "user", "content": "last"}]
+        _run(RecordingClient(_full_response()), {"messages": messages}, caplog)
+        assert _only_record(caplog)["message_count"] == 10
+
+    def test_question_capped_at_1000_chars(self):
+        from lambda_function import ChatReply, build_chat_log, ChatRequest
+        long_text = "x" * 1500
+        record = build_chat_log(
+            status=200, outcome="ok", latency_ms=1, request_id=None,
+            request=ChatRequest([{"role": "user", "content": long_text}]),
+            reply=ChatReply("a", "m", None, 0, 0, 0, 0),
+        )
+        assert len(record["question"]) == 1000
+        assert record["question_chars"] == 1500
+
+    def test_non_ascii_preserved_readably(self, caplog):
+        _run(RecordingClient(_full_response()), {"message": FINAL_QUESTION}, caplog)
+        message = [r.getMessage() for r in caplog.records if '"chat_request"' in r.getMessage()][0]
+        assert "\\u00e9" not in message
+        assert "\u00e9\u00e8" in message  # the literal characters
+
+    def test_one_line_per_post(self, caplog):
+        _run(RecordingClient(_full_response()), {"message": "q"}, caplog)
+        assert len(_chat_records(caplog)) == 1
+
+
+class TestChatLogFailures:
+    def test_request_error(self, caplog):
+        result = _run(RecordingClient(_full_response()), None, caplog)
+        record = _only_record(caplog)
+        assert result["statusCode"] == 400
+        assert record["status"] == 400
+        assert record["outcome"] == "request_error"
+        assert record["error_type"] == "RequestError"
+        assert record["error"] == "Request body is empty"
+        assert "question" not in record
+        assert "message_count" not in record
+        assert "model" not in record
+
+    def test_request_error_does_not_log_body_content(self, caplog):
+        _run(RecordingClient(_full_response()), "NOT-JSON-BODY-MARKER{", caplog)
+        assert "NOT-JSON-BODY-MARKER" not in caplog.text
+
+    def test_empty_response(self, caplog):
+        result = _run(FakeEmptyClient(), {"message": "hello"}, caplog)
+        record = _only_record(caplog)
+        assert result["statusCode"] == 502
+        assert (record["status"], record["outcome"]) == (502, "empty_response")
+        assert record["error_type"] == "EmptyResponseError"
+        assert record["question"] == "hello"
+        assert record["message_count"] == 1
+        assert "input_tokens" not in record
+
+    def test_api_error(self, caplog):
+        result = _run(FakeErrorClient(), {"message": "hello"}, caplog)
+        record = _only_record(caplog)
+        assert result["statusCode"] == 502
+        assert (record["status"], record["outcome"]) == (502, "api_error")
+        assert record["error_type"] == "ApiError"
+
+    def test_internal_error(self, caplog):
+        class Broken:
+            def __init__(self):
+                self.messages = self
+            def create(self, **kwargs):
+                raise RuntimeError("boom")
+
+        result = _run(Broken(), {"message": "hello"}, caplog)
+        record = _only_record(caplog)
+        assert result["statusCode"] == 500
+        assert (record["status"], record["outcome"]) == (500, "internal_error")
+        assert record["error_type"] == "RuntimeError"
+        assert "error" not in record
+
+    def test_failures_keep_error_logging(self, caplog):
+        _run(FakeErrorClient(), {"message": "hello"}, caplog)
+        assert any(r.levelno == logging.ERROR and "AI service error" in r.getMessage()
+                   for r in caplog.records)
+        caplog.clear()
+        _run(FakeEmptyClient(), {"message": "hello"}, caplog)
+        assert any(r.levelno == logging.ERROR and "Empty response" in r.getMessage()
+                   for r in caplog.records)
+
+
+class TestChatLogMethods:
+    @pytest.mark.parametrize("method", ["OPTIONS", "GET", "PUT"])
+    def test_non_post_emits_no_chat_line(self, caplog, method):
+        event = {"requestContext": {"http": {"method": method}}}
+        _run(RecordingClient(_full_response()), None, caplog, event=event)
+        assert _chat_records(caplog) == []
+        assert "chat_request" not in caplog.text
+
+
+class TestChatLogPrivacy:
+    def _log_text(self, caplog) -> str:
+        return "\n".join(r.getMessage() for r in caplog.records)
+
+    def _run_with_secrets(self, caplog):
+        body = {"messages": [
+            {"role": "user", "content": EARLIER_TURN},
+            {"role": "assistant", "content": "prior"},
+            {"role": "user", "content": FINAL_QUESTION},
+        ]}
+        _run(RecordingClient(_full_response()), body, caplog)
+
+    def test_answer_text_never_logged(self, caplog):
+        self._run_with_secrets(caplog)
+        assert ANSWER_TEXT not in self._log_text(caplog)
+        assert "SECRET-ANSWER-TEXT" not in caplog.text
+
+    def test_earlier_turns_never_logged(self, caplog):
+        self._run_with_secrets(caplog)
+        assert EARLIER_TURN not in caplog.text
+        assert "prior" not in self._log_text(caplog)
+
+    def test_ip_headers_and_event_never_logged(self, caplog):
+        self._run_with_secrets(caplog)
+        assert PLANTED_IP not in caplog.text
+        assert PLANTED_HEADER not in caplog.text
+        assert "sourceIp" not in caplog.text
+        assert "x-planted" not in caplog.text
+
+    def test_api_key_never_logged(self, caplog):
+        self._run_with_secrets(caplog)
+        assert FAKE_API_KEY not in caplog.text
+
+    def test_privacy_holds_on_failure_paths(self, caplog):
+        _run(FakeErrorClient(), {"message": "hello"}, caplog)
+        assert PLANTED_IP not in caplog.text
+        assert PLANTED_HEADER not in caplog.text
+        assert FAKE_API_KEY not in caplog.text
+
+
+class TestChatLogResilience:
+    def test_build_failure_does_not_change_response(self, caplog, monkeypatch):
+        import lambda_function
+
+        baseline = _run(RecordingClient(_full_response()), {"message": "q"}, caplog)
+
+        def explode(**kwargs):
+            raise ValueError("log builder broke")
+
+        monkeypatch.setattr(lambda_function, "build_chat_log", explode)
+        caplog.clear()
+        result = _run(RecordingClient(_full_response()), {"message": "q"}, caplog)
+        assert result == baseline
+        assert any(r.getMessage() == "chat log failed" and r.levelno == logging.ERROR
+                   for r in caplog.records)
+        assert _chat_records(caplog) == []
+
+    def test_build_failure_on_error_path_keeps_error_response(self, caplog, monkeypatch):
+        import lambda_function
+
+        def explode(**kwargs):
+            raise ValueError("log builder broke")
+
+        monkeypatch.setattr(lambda_function, "build_chat_log", explode)
+        result = _run(FakeErrorClient(), {"message": "q"}, caplog)
+        assert result["statusCode"] == 502
+        assert json.loads(result["body"]) == {"error": "AI service error"}
