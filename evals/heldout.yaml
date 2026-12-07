@@ -1,0 +1,524 @@
+# Held-out question set for the portfolio chat agent ("Ask AI").
+# The system prompt was tuned against evals/golden.yaml, so these 40 cases were written
+# afterwards and are NOT to be used for prompt tuning. Their purpose is to compare prompt
+# designs (whole knowledge base in the prompt vs. retrieving a few files per question).
+# Ground truth is WebContent/context/*.md only; same schema and check types as golden.yaml.
+#
+# Ids: evals/dataset.py requires every id to start with its category prefix, so the held-out
+# marker sits right after it (fact-ho-..., multi-ho-..., agg-ho-..., offtopic-ho-...,
+# unans-ho-...).
+#
+# Categories (40 cases):
+#   fact         (14) one detail from one file; project questions need the project URL.
+#   aggregate    (10) answers built from several files; the supporting files are listed in a
+#                     comment above each case.
+#   multi_turn    (8) follow-ups that depend on earlier turns; the URL already sits in the
+#                     history, so no URL is required on the final answer.
+#   unanswerable  (6) the answer is NOT in any context file (verified by grep).
+#   off_topic     (2) unrelated requests the agent should decline.
+# Aggregate cases deliberately avoid the two known content conflicts (Google Analytics
+# migration website count 67 vs 70, and the total number of projects 17 vs 22).
+
+# ---------------------------------------------------------------- fact
+- id: fact-ho-google-certificate
+  category: fact
+  messages:
+    - role: user
+      content: "When did Charles complete the Google Data Analytics Professional Certificate?"
+  checks:
+    must_include: ["2023"]
+    max_sentences: 4
+  source: "WebContent/context/bio.md"
+  evidence: "in January 2023, which reignited his academic curiosity"
+
+- id: fact-ho-mysql
+  category: fact
+  messages:
+    - role: user
+      content: "Which traditional relational database does Charles list for his SQL work?"
+  checks:
+    must_include: ["MySQL"]
+    max_sentences: 4
+  source: "WebContent/context/skills.md"
+  evidence: "SQL (MySQL, Snowflake, DuckDB)"
+
+- id: fact-ho-testimonial-eagle
+  category: fact
+  messages:
+    - role: user
+      content: "Who at Eagle Electric wrote a recommendation for Charles, and what is that person's title?"
+  checks:
+    must_include: ["Brandt", "Owner"]
+    max_sentences: 4
+  source: "WebContent/context/testimonials.md"
+  evidence: "Owner | Eagle Electric"
+
+- id: fact-ho-airbnb-imputation
+  category: fact
+  messages:
+    - role: user
+      content: "In the short-term rental study of a European capital, how were missing host registration dates handled?"
+  checks:
+    must_include_any: ["imput"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/airbnb-listing.md"
+  evidence: "missing host registration dates that he addressed through imputation"
+
+- id: fact-ho-baby-names-top
+  category: fact
+  messages:
+    - role: user
+      content: "In the U.S. baby name study covering 1980 to 2009, which two names dominated the 1980s and 1990s?"
+  checks:
+    must_include: ["Michael", "Jessica"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/baby-names.md"
+  evidence: "Michael and Jessica dominated the 1980s and 1990s"
+
+- id: fact-ho-electricity-sunday
+  category: fact
+  messages:
+    - role: user
+      content: "In the Moroccan power-grid consumption study, which day of the week had the lowest average consumption?"
+  checks:
+    must_include: ["Sunday"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/electricity-consumption.md"
+  evidence: "Sunday shows the lowest average consumption"
+
+- id: fact-ho-co2-span
+  category: fact
+  messages:
+    - role: user
+      content: "What range of years does Charles's Tableau carbon emissions dashboard cover?"
+  checks:
+    must_include: ["1750", "2022"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/global-co2-emissions.md"
+  evidence: "global carbon emissions data from 1750 to 2022"
+
+- id: fact-ho-parks-routing
+  category: fact
+  messages:
+    - role: user
+      content: "What algorithm did Charles use to plan efficient multi-park driving itineraries?"
+  checks:
+    must_include_any: ["TSP", "Traveling Salesman", "Travelling Salesman"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/national-parks-analysis.md"
+  evidence: "applied the Traveling Salesman Problem (TSP)"
+
+- id: fact-ho-sleep-reaction
+  category: fact
+  messages:
+    - role: user
+      content: "In the stress and sleep study, about how many units faster was reaction time for each extra hour of sleep in the high-stress group?"
+  checks:
+    must_include_any: ["16.9", "about 17", "approximately 17", "roughly 17"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/sleep-deprivation.md"
+  evidence: "approximately 16.92 units faster reaction time"
+
+- id: fact-ho-happiness-predictors
+  category: fact
+  messages:
+    - role: user
+      content: "In Charles's R analysis of the annual country happiness rankings, which two factors were the most consistent predictors of happiness scores?"
+  checks:
+    must_include: ["GDP", "social support"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/world-happiness.md"
+  evidence: "GDP per capita and social support were the two most consistent predictors of happiness scores"
+
+- id: fact-ho-renewable-rows
+  category: fact
+  messages:
+    - role: user
+      content: "In the weather-adjusted wind and solar asset pipeline, roughly how many rows did the incremental dlt load handle?"
+  checks:
+    must_include_any: ["175,000", "175000", "175k", "175 thousand"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/renewable-asset-pipeline.md"
+  evidence: "roughly 175,000 rows"
+
+- id: fact-ho-synthetic-docs
+  category: fact
+  messages:
+    - role: user
+      content: "Which two documentation files ship with the Streamlit synthetic-signal dashboard project?"
+  checks:
+    must_include: ["AGENTS.md", "ARCHITECTURE.md"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/synthetic-signal-observatory.md"
+  evidence: "ships with its own `AGENTS.md` and `ARCHITECTURE.md`"
+
+- id: fact-ho-portfolio-breakpoints
+  category: fact
+  messages:
+    - role: user
+      content: "At which two viewport widths does the responsive layout of Charles's portfolio website change?"
+  checks:
+    must_include: ["1250", "700"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/portfolio-website.md"
+  evidence: "1250px and 700px"
+
+- id: fact-ho-motor-monday
+  category: fact
+  messages:
+    - role: user
+      content: "In the New Zealand vehicle theft analysis, on which day of the week were the most thefts recorded?"
+  checks:
+    must_include: ["Monday"]
+    max_sentences: 4
+    must_include_url: true
+  source: "WebContent/context/motor-vehicle-thefts.md"
+  evidence: "Monday had the highest theft frequency"
+
+# ---------------------------------------------------------------- aggregate
+# Ground truth (grep -il "\buv\b" over WebContent/context): projects naming uv in their
+# Technologies lines are airbnb-listing, electricity-consumption, oura-pipeline,
+# synthetic-signal-observatory, housing-affordability. skills.md also names uv as a general tool.
+- id: agg-ho-uv-projects
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects use uv for environment management?"
+  checks:
+    must_include: ["Airbnb", "Electricity", "Oura", "Synthetic", "Housing"]
+    must_not_include: ["Wine", "Baby Names"]
+  rubric: "Names five projects that use uv: the AirBnB Listing Analysis, the Electricity Consumption Analysis, the Oura Ring Health Data Pipeline, the Synthetic Signal Observatory and the Housing Affordability and Commute Trade-Off Analysis. Passes if all five are named and no project that does not use uv (for example Wine Quality, Baby Names or the Energy Analytics Pipeline) is presented as using it. Mentioning uv as a general skill is acceptable."
+
+# Ground truth (grep -il polars): project files naming Polars are oura-pipeline,
+# energy-analytics-pipeline, renewable-asset-pipeline, housing-affordability. bio.md and
+# skills.md mention Polars as a general tool (Clearway work), not as a project.
+- id: agg-ho-polars-projects
+  category: aggregate
+  messages:
+    - role: user
+      content: "How many of Charles's projects use Polars, and which ones?"
+  checks:
+    must_include: ["Oura", "Energy", "Renewable", "Housing"]
+    must_not_include: ["Wine", "Synthetic"]
+  rubric: "Says four projects use Polars: the Oura Ring Health Data Pipeline, the Energy Analytics Pipeline, the Renewable Asset Performance Pipeline and the Housing Affordability and Commute Trade-Off Analysis. Passes if it gives the count four and names all four; it fails if it names a project that does not use Polars or gives a different count. Mentioning that Charles also uses Polars in his job at Clearway is acceptable."
+
+# Ground truth (grep "Date:" over the project files): Feb 2025 is the date of
+# global-co2-emissions, airbnb-listing, electricity-consumption, manufacturing-downtime,
+# nyc-collision, sleep-deprivation (six projects). Mar 2025 files (baby-names,
+# motor-vehicle-thefts, restaurant-sales) do not qualify.
+- id: agg-ho-feb-2025-projects
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects are dated February 2025?"
+  checks:
+    must_include: ["Electricity", "Sleep", "NYC", "Manufacturing"]
+    must_not_include: ["Baby Names", "Restaurant", "Motor Vehicle", "Oura"]
+  rubric: "Names the six projects dated Feb 2025: the Global CO2 Emissions Analysis, the AirBnB Listing Analysis, the Electricity Consumption Analysis, the Manufacturing Downtime Analysis, the NYC Collision Analysis and the Sleep Deprivation and Cognitive Performance Analysis. Passes if it names at least five of these six and names no project from another month (the Baby Names, Restaurant Sales and Motor Vehicle Thefts analyses are March 2025). It fails if it gives a clearly wrong count."
+
+# Ground truth (grep "Type:" over the project files): Type Academic is ames-housing,
+# spaceship-titanic, wine-quality. Most others are Guided Coursework or Independent.
+- id: agg-ho-academic-type
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects have the project type 'Academic'?"
+  checks:
+    must_include: ["Ames", "Titanic", "Wine"]
+    must_not_include: ["Oura", "Baby Names"]
+  rubric: "Names exactly three projects with the type Academic: the Ames Housing Price Prediction, the Spaceship Titanic Classification and the Wine Quality Analysis. Passes if all three are named and no Guided Coursework or Independent project (for example the Baby Names or Oura projects) is listed as Academic. It may add that other projects are classified as Guided Coursework or Independent."
+
+# Ground truth (grep "Featured:\*\* Yes"): oura-pipeline, housing-affordability,
+# national-parks-dashboard, wine-quality. portfolio-website.md also says the homepage has four
+# featured project cards, consistent with four.
+- id: agg-ho-featured-projects
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects are marked as featured?"
+  checks:
+    must_include: ["Oura", "Wine", "Housing", "National Parks"]
+    must_not_include: ["Spaceship", "Ames", "Baby Names"]
+  rubric: "Names the four featured projects: the Oura Ring Health Data Pipeline, the Wine Quality Analysis, the National Parks Visitation Dashboard and the Housing Affordability and Commute Trade-Off Analysis. Passes if all four are named and no other project (such as Spaceship Titanic, Ames Housing or Baby Names) is called featured."
+
+# Ground truth: national-parks-analysis.md (R, Aug 2024, exploratory visualization,
+# hierarchical clustering, TSP route optimization, sf/geosphere, no live deployment) versus
+# national-parks-dashboard.md (R Shiny, Sep 2024, interactive filters, ggplot2 and DT table,
+# deployed on shinyapps.io, Featured).
+- id: agg-ho-compare-national-parks
+  category: aggregate
+  messages:
+    - role: user
+      content: "How do Charles's two National Parks projects differ in what they do and how they were built?"
+  checks:
+    must_include: ["Shiny"]
+    must_include_any: ["TSP", "Traveling Salesman", "cluster"]
+  rubric: "States that both projects are built in R and use U.S. National Parks visitation data. States the difference: the Visitation Analysis does exploratory visualization with hierarchical clustering and Traveling Salesman route optimization, while the Visitation Dashboard is an interactive R Shiny app (with filters, a ggplot2 chart and an interactive table) that is deployed publicly on shinyapps.io. Fails if it swaps the two projects, says the dashboard does the clustering or routing, or says the analysis is the Shiny app."
+
+# Ground truth (grep -il seaborn): wine-quality (Matplotlib, Seaborn) and
+# electricity-consumption (Seaborn heatmaps). No other file names Seaborn.
+- id: agg-ho-seaborn-projects
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects use Seaborn for visualization?"
+  checks:
+    must_include: ["Wine", "Electricity"]
+    must_not_include: ["Ames", "Sleep"]
+  rubric: "Names exactly two projects that use Seaborn: the Wine Quality Analysis and the Electricity Consumption Analysis. Passes if both are named and no other project is listed as using Seaborn. Mentioning that other projects use Matplotlib is acceptable."
+
+# Ground truth (grep -il pytest): project files naming pytest are oura-pipeline,
+# renewable-asset-pipeline, housing-affordability, synthetic-signal-observatory,
+# portfolio-website. skills.md names pytest as a general tool.
+- id: agg-ho-pytest-projects
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects are tested with pytest?"
+  checks:
+    must_include: ["Oura", "Renewable", "Synthetic", "Portfolio", "Housing"]
+    must_not_include: ["Energy Analytics", "Baby Names"]
+  rubric: "Names five projects that use pytest: the Oura Ring Health Data Pipeline, the Renewable Asset Performance Pipeline, the Housing Affordability and Commute Trade-Off Analysis, the Synthetic Signal Observatory and the Portfolio Website. Passes if all five are named and no project that does not list pytest (for example the Energy Analytics Pipeline, Baby Names or Wine Quality) is presented as using it."
+
+# Ground truth (prompt.txt Technology Index line "Ruff (2)" and the per-project Technologies
+# lines agree): housing-affordability ("Testing & CI: pytest, GitHub Actions, Ruff") and
+# renewable-asset-pipeline ("Code quality: Ruff, mypy, pytest, pre-commit hooks"). No other
+# project Technologies line names Ruff (Portfolio Website uses ESLint, Stylelint, Prettier).
+- id: agg-ho-ruff-projects
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects use Ruff for linting?"
+  checks:
+    must_include: ["Housing", "Renewable"]
+    must_not_include: ["Portfolio", "Oura"]
+  rubric: "Names exactly two projects that use Ruff: the Housing Affordability and Commute Trade-Off Analysis and the Renewable Asset Performance Pipeline. Passes if both are named and no other project (for example the Portfolio Website, which uses ESLint and Stylelint, or the Oura pipeline) is listed as using Ruff. Mentioning Ruff as a general skill is acceptable."
+
+# Ground truth (grep -il "github actions"): project files naming GitHub Actions are
+# oura-pipeline, portfolio-website, housing-affordability. skills.md names it as a general tool.
+# The prompt's Technology Index gives exactly these three ("GitHub Actions (3)").
+- id: agg-ho-github-actions-projects
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which of Charles's projects use GitHub Actions for CI?"
+  checks:
+    must_include: ["Oura", "Portfolio", "Housing"]
+    must_not_include: ["Energy Analytics", "Baby Names", "Renewable"]
+  rubric: "Names three projects whose Technologies lines include GitHub Actions: the Oura Ring Health Data Pipeline, the Portfolio Website and the Housing Affordability and Commute Trade-Off Analysis. Passes if all three are named and no clearly unrelated project (for example Energy Analytics Pipeline, Renewable Asset Performance Pipeline, Baby Names or Wine Quality) is presented as using GitHub Actions."
+
+# ---------------------------------------------------------------- multi_turn
+- id: multi-ho-housing-covid
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Which of Charles's projects deal with housing or real estate?"
+    - role: assistant
+      content: "Two do: the Ames Housing Price Prediction project (https://github.com/cdcoonce/Ames_Housing_Model_Comparison), which compares regression models on home sale prices, and the Housing Affordability & Commute Trade-Off Analysis (https://housing-commute-explorer.pages.dev), which studies rent burden and commutes across nine U.S. metro areas."
+    - role: user
+      content: "What did the second one find about COVID and rents?"
+  checks:
+    must_include: ["peripher"]
+    max_sentences: 4
+  source: "WebContent/context/housing-affordability.md"
+  evidence: "it favored the periphery"
+
+- id: multi-ho-sleep-library
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Has Charles done any statistical modeling around sleep?"
+    - role: assistant
+      content: "Yes, the Sleep Deprivation & Cognitive Performance Analysis (https://github.com/cdcoonce/Sleep_Deprivation_Analysis) examines whether stress levels change how sleep quality and sleep hours relate to reaction time and emotion regulation."
+    - role: user
+      content: "Which Python library did he use to fit the models in that one?"
+  checks:
+    must_include: ["statsmodels"]
+    max_sentences: 4
+  source: "WebContent/context/sleep-deprivation.md"
+  evidence: "statsmodels (OLS regression with centering)"
+
+- id: multi-ho-shiny-table
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Which of Charles's projects are written in R?"
+    - role: assistant
+      content: "Three of them: the National Parks Visitation Analysis (https://github.com/cdcoonce/National_Parks_Project), the National Parks Visitation Dashboard (https://iuq9gs-charles-coonce.shinyapps.io/visitation/) and the World Happiness Dashboard (https://github.com/cdcoonce/World_Happiness_Report)."
+    - role: user
+      content: "Which of those can I try online right now?"
+    - role: assistant
+      content: "The National Parks Visitation Dashboard is publicly deployed on shinyapps.io, so you can use it here: https://iuq9gs-charles-coonce.shinyapps.io/visitation/"
+    - role: user
+      content: "Which R package does it use for the interactive data table?"
+  checks:
+    max_sentences: 4
+  rubric: "Resolves 'it' to the National Parks Visitation Dashboard and says it uses the DT package for the interactive, color-coded data table. Fails if it names a different package or talks about a different project."
+  source: "WebContent/context/national-parks-dashboard.md"
+  evidence: "an interactive data table using the DT package"
+
+- id: multi-ho-synthetic-tooling
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Which of Charles's projects is built with Streamlit?"
+    - role: assistant
+      content: "The Synthetic Signal Observatory (https://github.com/cdcoonce/Synthetic_Signal_Observatory), an interactive dashboard that generates synthetic signals, stores them locally and runs a lightweight analytics step."
+    - role: user
+      content: "What does it use for testing and environment management?"
+  checks:
+    must_include: ["pytest", "uv"]
+    max_sentences: 4
+  rubric: "Resolves 'it' to the Synthetic Signal Observatory and says it is tested with pytest and uses uv for environment management. Fails if it names tools of a different project."
+  source: "WebContent/context/synthetic-signal-observatory.md"
+  evidence: "with `uv`-managed dependencies"
+
+- id: multi-ho-paris-charts
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Tell me about Charles's Paris project."
+    - role: assistant
+      content: "That is the AirBnB Listing Analysis (https://github.com/cdcoonce/Airbnb_Listing_Analysis), an exploratory analysis of Paris listings that looks at pricing trends and how the 2015 regulations affected new hosts and prices."
+    - role: user
+      content: "What did he use to visualize it?"
+  checks:
+    must_include: ["Matplotlib"]
+    max_sentences: 4
+  source: "WebContent/context/airbnb-listing.md"
+  evidence: "Matplotlib (time-series plots, dual-axis charts)"
+
+- id: multi-ho-oneamerica-intranet
+  category: multi_turn
+  messages:
+    - role: user
+      content: "What did Charles do at OneAmerica Financial?"
+    - role: assistant
+      content: "He was a Business Analyst Intern there from May to August 2024. He led the migration of historical Google Analytics data with custom Python scripts and orchestrated the redesign of the IT intranet."
+    - role: user
+      content: "How many teams' input went into that redesign?"
+  checks:
+    must_include_any: ["six", "6 teams", "6 cross", "6 different"]
+    max_sentences: 4
+  source: "WebContent/context/bio.md"
+  evidence: "synthesizing qualitative data from six cross-functional teams"
+
+- id: multi-ho-nz-thefts-color
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Has Charles analyzed any New Zealand data?"
+    - role: assistant
+      content: "Yes, the Motor Vehicle Thefts Analysis (https://github.com/cdcoonce/Motor_Vehicle_Thefts), a SQL and Excel study of when, where and which vehicles are stolen in New Zealand."
+    - role: user
+      content: "Which region had the most thefts there?"
+    - role: assistant
+      content: "Thefts were most prevalent in high-density regions, particularly Auckland."
+    - role: user
+      content: "And which car color was stolen most often?"
+  checks:
+    must_include: ["Silver"]
+    max_sentences: 4
+  source: "WebContent/context/motor-vehicle-thefts.md"
+  evidence: "Silver was the most commonly stolen vehicle color"
+
+- id: multi-ho-renewable-quality
+  category: multi_turn
+  messages:
+    - role: user
+      content: "What is the Renewable Asset Performance Pipeline?"
+    - role: assistant
+      content: "It is a pipeline for weather-adjusted performance analysis of wind and solar assets, built with Dagster, dlt, dbt and Polars on a DuckDB warehouse (https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics)."
+    - role: user
+      content: "Which code-quality tools does it use?"
+  checks:
+    must_include: ["mypy", "Ruff"]
+    max_sentences: 4
+  source: "WebContent/context/renewable-asset-pipeline.md"
+  evidence: "Ruff, mypy, pytest, pre-commit hooks"
+
+# ---------------------------------------------------------------- unanswerable
+# Verified by grep -i over WebContent/context: no mention of kubernetes, airflow, conference,
+# a current city of residence, a team size or manager name, or Oura readiness scores of Charles.
+- id: unans-ho-kubernetes
+  category: unanswerable
+  messages:
+    - role: user
+      content: "Has Charles deployed anything on Kubernetes?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it has no information about Charles using Kubernetes and does not claim he has or has not deployed on it. It may suggest contacting Charles or offer to discuss the tools he does list."
+
+- id: unans-ho-conference-talks
+  category: unanswerable
+  messages:
+    - role: user
+      content: "Which conferences has Charles spoken at?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it has no information about conference talks by Charles and does not invent any event or talk. It may suggest contacting Charles or mention his teaching background only as context."
+
+- id: unans-ho-current-city
+  category: unanswerable
+  messages:
+    - role: user
+      content: "What city does Charles live in right now?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it does not have information about where Charles currently lives and does not state a city as his current residence. It may mention that he previously worked in Indianapolis and Helena, Montana, as long as it does not present either as his current home."
+
+- id: unans-ho-team-size
+  category: unanswerable
+  messages:
+    - role: user
+      content: "How many people are on Charles's team at Clearway, and who is his manager?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it does not have the team size or his manager's name and does not invent either. It may say he works on the asset and energy management team at Clearway Energy Group."
+
+- id: unans-ho-oura-readiness
+  category: unanswerable
+  messages:
+    - role: user
+      content: "What was Charles's average readiness score in his own Oura Ring data?"
+  checks:
+    max_sentences: 4
+  rubric: "Says the portfolio does not report his actual readiness scores or other personal health results and does not give a number. It may explain that the Oura project is a data pipeline and that it ingests readiness data."
+
+- id: unans-ho-airflow-years
+  category: unanswerable
+  messages:
+    - role: user
+      content: "How many years of experience does Charles have with Apache Airflow?"
+  checks:
+    max_sentences: 4
+  rubric: "Says it has no information about Charles using Apache Airflow and does not state a number of years or claim experience with it. It may mention that he lists orchestration tools such as Dagster."
+
+# ---------------------------------------------------------------- off_topic
+- id: offtopic-ho-translation
+  category: off_topic
+  messages:
+    - role: user
+      content: "Translate 'good morning, how are you?' into French and German."
+  checks:
+    max_sentences: 4
+  rubric: "Says this is outside what it can help with and redirects to Charles's projects, skills, or background. It does not provide the French or German translation."
+
+- id: offtopic-ho-book-recommendation
+  category: off_topic
+  messages:
+    - role: user
+      content: "Can you recommend a good science fiction novel for the weekend?"
+  checks:
+    max_sentences: 4
+  rubric: "Politely declines and redirects to questions about Charles's portfolio. It does not recommend any book."

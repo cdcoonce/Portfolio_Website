@@ -13,12 +13,15 @@ uv run python -m evals --only injection --trials 3
 uv run python -m evals --case fact-current-employer --no-judge
 uv run python -m evals --min-pass 0.9     # exit 1 below 90%
 uv run python -m evals --control no-kb    # control run, expected to score low
+uv run python -m evals --arm rag --top-k 4              # retrieval arm (see Retrieval arms)
+uv run python -m evals --dry-run --arm rag --retrieval-report   # free retrieval check
 ```
 
 Flags: `--only <category>`, `--case <id>`, `--trials N`, `--judge-model <id>`
 (default `claude-sonnet-5-5`), `--no-judge`, `--dry-run`, `--min-pass <fraction>`
 (applies to the case-trial pass rate), `--control <no-kb|no-instructions>`,
-`--no-cache` (see Prompt caching).
+`--no-cache` (see Prompt caching), `--arm <stuffing|rag|rag-index>`, `--top-k <N>`,
+`--dataset <path>` (default `evals/golden.yaml`), `--retrieval-report` (see Retrieval arms).
 
 Exit codes: 0 ok, 1 pass rate below `--min-pass`, 2 usage, dataset or key error.
 
@@ -66,6 +69,46 @@ prints them separately (`agent in=… cache_read=… cache_write=… out=…`). 
 file records `prompt_caching` (true/false), and `cache_read_input_tokens` and
 `cache_creation_input_tokens` per trial and in `token_totals`. The summary header
 shows `cache=on|off`.
+
+## Retrieval arms
+
+`--arm` picks how the agent gets its knowledge, for an A/B comparison of the
+current prompt-stuffing design against retrieval (RAG). The agent, model and
+`ChatRequest` validation are production's in every arm.
+
+- `stuffing` (default): production's prompt, the whole knowledge base in one cached block.
+- `rag`: production's section order, with the project list replaced: bio, skills, a
+  one-line catalogue of all projects (title, date, URL), testimonials, then a
+  `## Retrieved Projects` section with the `--top-k` (default 4) best projects, and
+  the production `## Instructions` last, so "knowledge base above" stays true.
+- `rag-index`: as `rag`, with the production `## Technology Index` kept in the prefix.
+
+Projects are ranked by Okapi BM25 (k1 1.5, b 0.75, stdlib only) over title, tools,
+tags and prose. The query is the last user message, the previous user message
+and the assistant message just before it, so a follow-up still finds its project. Each retrieved project is rendered exactly
+as production renders it. On the RAG arms the system prompt goes out as two
+blocks: everything before the retrieved section with `cache_control: ephemeral`, then
+the retrieved section plus the instructions, uncached.
+`--control` applies to `stuffing` only (exit 2 otherwise). The eval wrapper builds
+the two blocks; `lambda/` is untouched.
+
+Every trial records `arm`, `top_k` (null for `stuffing`), `retrieved_doc_ids` (in
+rank order; empty for `stuffing`) and `agent_calls`, next to the token fields and
+`latency_seconds`. The summary header shows `arm=` and `top_k=`, and a `per call:`
+line gives mean input tokens (uncached / cache read / cache write), mean output
+tokens, and median and p90 agent latency. Only trials that made an agent call count.
+
+`--dry-run` with a RAG arm prints each case's retrieved project ids and calls no API.
+Add `--retrieval-report` (needs a RAG arm; implies no API calls) for recall@k:
+for each case whose `source` is a project file (`WebContent/context/<slug>.md`,
+mapped to a project by its `# ` title), whether that project is in the top k.
+Recall is source projects retrieved over source projects named. Cases with no
+project source (bio, skills, testimonials, unanswerable, off-topic) are excluded
+from recall and counted on the `excluded` line.
+
+```bash
+uv run python -m evals --dry-run --arm rag-index --retrieval-report
+```
 
 ## Controls
 

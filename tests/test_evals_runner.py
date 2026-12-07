@@ -13,6 +13,7 @@ import yaml
 
 from evals.__main__ import main
 from evals.dataset import Case
+from evals.retrieval import SYSTEM_SPLIT_SENTINEL, ProjectIndex, build_rag_prompt
 from evals.runner import (
     RecordingClient,
     format_summary,
@@ -751,3 +752,316 @@ class TestCli:
     def test_no_judge_flag_skips_judge_calls(self, dataset_path, tmp_path):
         _, factory = run_cli(["--no-judge"], dataset_path, tmp_path)
         assert not [c for c in factory.client.calls if "output_config" in c]
+
+
+# --- retrieval arms ----------------------------------------------------------
+
+
+def rag_case(**kwargs) -> Case:
+    defaults = dict(
+        case_id="fact-oura",
+        category="fact",
+        messages=({"role": "user", "content": "Tell me about the Oura Ring health data pipeline"},),
+    )
+    defaults.update(kwargs)
+    return make_case(**defaults)
+
+
+class TestRecordingClientSplit:
+    def create(self, system, *, enabled=True):
+        client = agent_saying()
+        RecordingClient(client, cache_system_prompt=enabled).messages.create(
+            model="m", max_tokens=1, system=system, messages=[]
+        )
+        return client.calls[0]["system"]
+
+    def test_sentinel_string_becomes_two_blocks_with_cache_control_on_the_first_only(self):
+        system = self.create(f"PREFIX{SYSTEM_SPLIT_SENTINEL}SUFFIX")
+        assert system == [
+            {"type": "text", "text": "PREFIX", "cache_control": CACHE_BLOCK},
+            {"type": "text", "text": "SUFFIX"},
+        ]
+
+    def test_sentinel_in_the_agents_single_cached_block_is_split_too(self):
+        block = {"type": "text", "text": f"P{SYSTEM_SPLIT_SENTINEL}S", "cache_control": CACHE_BLOCK}
+        assert self.create([block]) == [
+            {"type": "text", "text": "P", "cache_control": CACHE_BLOCK},
+            {"type": "text", "text": "S"},
+        ]
+
+    def test_caching_off_sends_two_blocks_without_any_cache_control(self):
+        system = self.create(f"P{SYSTEM_SPLIT_SENTINEL}S", enabled=False)
+        assert system == [{"type": "text", "text": "P"}, {"type": "text", "text": "S"}]
+
+
+class TestArmValidation:
+    def test_unknown_arm_is_rejected(self):
+        with pytest.raises(ValueError, match="arm"):
+            evaluate([make_case()], arm="bm25")
+
+    def test_controls_apply_to_the_stuffing_arm_only(self):
+        with pytest.raises(ValueError, match="control"):
+            evaluate([make_case()], arm="rag", control="no-kb")
+
+    def test_top_k_below_one_is_rejected(self):
+        with pytest.raises(ValueError, match="top_k"):
+            evaluate([make_case()], arm="rag", top_k=0)
+
+
+class TestStuffingArmUnchanged:
+    # sha256 of the outgoing request, captured on the code before the RAG arm existed.
+    BASELINE = {
+        True: "5954bcf0c66df474a622beb9b8f0d4fa7803132a8201fa5b5cee9c6adf93b145",
+        False: "d0bbc0eff20c82d752861d48ce54c16cd1b8563934f81f9fc5dd2d550c6ad633",
+    }
+
+    @pytest.mark.parametrize("cache", [True, False])
+    @pytest.mark.parametrize("explicit", [False, True])
+    def test_outgoing_request_is_byte_identical_to_the_pre_rag_baseline(self, cache, explicit):
+        agent = agent_saying()
+        extra = {"arm": "stuffing"} if explicit else {}
+        evaluate([make_case()], agent=agent, prompt_caching=cache, **extra)
+        digest = hashlib.sha256(
+            json.dumps(agent.calls[0], sort_keys=True).encode()
+        ).hexdigest()
+        assert digest == self.BASELINE[cache]
+
+    def test_stuffing_records_arm_and_no_retrieval(self):
+        run = evaluate([make_case()])
+        assert run["arm"] == "stuffing" and run["top_k"] is None
+        result = only(run)
+        assert (result["arm"], result["top_k"], result["retrieved_doc_ids"]) == ("stuffing", None, [])
+
+
+class TestRagArm:
+    def run(self, arm="rag", case=None, **kwargs):
+        agent = agent_saying()
+        run = evaluate([case or rag_case()], agent=agent, arm=arm, **kwargs)
+        return agent, run
+
+    def expected_prompt(self, case, *, include_index, top_k=4):
+        lambda_function = load_lambda_function()
+        kb = lambda_function.load_knowledge_base()
+        messages = list(case.messages)
+        return build_rag_prompt(
+            lambda_function, kb, messages, top_k=top_k, include_index=include_index
+        )
+
+    def test_outgoing_request_has_two_system_blocks_and_cache_control_only_on_the_first(self):
+        agent, _ = self.run()
+        system = agent.calls[0]["system"]
+        assert len(system) == 2
+        assert system[0]["cache_control"] == CACHE_BLOCK
+        assert "cache_control" not in system[1]
+        assert SYSTEM_SPLIT_SENTINEL not in json.dumps(system)
+
+    def test_blocks_are_the_stable_prefix_and_the_retrieved_suffix(self):
+        agent, _ = self.run()
+        prefix, suffix = self.expected_prompt(rag_case(), include_index=False)
+        assert [b["text"] for b in agent.calls[0]["system"]] == [prefix, suffix]
+
+    def test_rag_index_keeps_the_technology_index_in_the_prefix(self):
+        agent, _ = self.run("rag-index")
+        prefix, suffix = self.expected_prompt(rag_case(), include_index=True)
+        assert [b["text"] for b in agent.calls[0]["system"]] == [prefix, suffix]
+        assert "## Technology Index" in prefix
+
+    def test_rag_prefix_has_no_technology_index(self):
+        agent, _ = self.run("rag")
+        assert "## Technology Index" not in agent.calls[0]["system"][0]["text"]
+
+    def test_prefix_is_identical_across_questions_so_it_can_be_cached(self):
+        agent = agent_saying()
+        evaluate(
+            [rag_case(), rag_case(case_id="fact-sleep", messages=({"role": "user", "content": "Sleep deprivation study?"},))],
+            agent=agent,
+            arm="rag",
+        )
+        first, second = (c["system"] for c in agent.calls)
+        assert first[0] == second[0] and first[1] != second[1]
+
+    def test_caching_off_sends_two_blocks_with_no_cache_control(self):
+        agent, run = self.run(prompt_caching=False)
+        system = agent.calls[0]["system"]
+        assert len(system) == 2
+        assert "cache_control" not in json.dumps(system)
+        assert run["prompt_caching"] is False
+
+    def test_request_goes_through_chat_request_truncation(self):
+        messages = tuple(
+            {"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"} for i in range(11)
+        )
+        agent, _ = self.run(case=rag_case(messages=messages))
+        assert len(agent.calls[0]["messages"]) == 9
+        assert agent.calls[0]["messages"][0] == {"role": "user", "content": "m2"}
+
+    def test_retrieval_uses_the_truncated_history(self):
+        # The Oura question is the first message: production drops it (11 messages
+        # keep the last 9), so retrieval must not see it either.
+        messages = ({"role": "user", "content": "Tell me about the Oura Ring pipeline"},) + tuple(
+            {"role": "assistant" if i % 2 == 0 else "user", "content": f"filler {i}"}
+            for i in range(10)
+        )
+        _, run = self.run(case=rag_case(messages=messages))
+        lambda_function = load_lambda_function()
+        index = ProjectIndex.from_knowledge_base(lambda_function, lambda_function.load_knowledge_base())
+        kept = [{"role": m["role"], "content": m["content"]} for m in messages[-9:]]
+        assert only(run)["retrieved_doc_ids"] == index.top_ids(kept, 4)
+
+    def test_records_arm_top_k_and_retrieved_ids_in_rank_order(self):
+        _, run = self.run(top_k=3)
+        result = only(run)
+        assert run["arm"] == "rag" and run["top_k"] == 3
+        assert result["arm"] == "rag" and result["top_k"] == 3
+        assert len(result["retrieved_doc_ids"]) == 3
+        assert result["retrieved_doc_ids"][0] == "oura-ring-health-data-pipeline"
+
+    def test_agent_error_still_records_the_retrieved_ids(self):
+        agent = FakeClient(lambda kw: RuntimeError("boom"))
+        run = evaluate([rag_case()], agent=agent, arm="rag")
+        assert only(run)["status"] == "error"
+        assert only(run)["retrieved_doc_ids"]
+
+    def test_skipped_case_makes_no_call_and_retrieves_nothing(self):
+        agent = agent_saying()
+        run = evaluate([make_case(must_include=(), rubric="r")], agent=agent, arm="rag", use_judge=False)
+        assert agent.calls == [] and only(run)["retrieved_doc_ids"] == []
+
+    def test_rag_prompt_is_much_smaller_than_the_stuffing_prompt(self):
+        rag, _ = self.run()
+        stuffing = agent_saying()
+        evaluate([rag_case()], agent=stuffing)
+        rag_chars = sum(len(b["text"]) for b in rag.calls[0]["system"])
+        assert rag_chars < len(system_text(stuffing.calls[0]))
+
+
+class TestSummaryMeasurements:
+    def run_with(self, usages, arm="stuffing"):
+        iterator = iter(usages)
+        agent = FakeClient(lambda kw: response("Clearway", **next(iterator)))
+        cases = [make_case(f"off-topic-{i}") for i in range(len(usages))]
+        return evaluate(cases, agent=agent, arm=arm)
+
+    def test_header_names_arm_and_top_k(self):
+        assert "arm=stuffing top_k=n/a" in format_summary(evaluate([make_case()]))
+        assert "arm=rag top_k=2" in format_summary(evaluate([rag_case()], arm="rag", top_k=2))
+
+    def test_per_call_means_split_uncached_cache_read_and_cache_write(self):
+        run = self.run_with(
+            [
+                dict(input_tokens=10, output_tokens=4, cache_read_input_tokens=100, cache_creation_input_tokens=0),
+                dict(input_tokens=30, output_tokens=8, cache_read_input_tokens=300, cache_creation_input_tokens=20),
+            ]
+        )
+        line = next(l for l in format_summary(run).splitlines() if l.startswith("per call:"))
+        assert "uncached=20.0" in line
+        assert "cache_read=200.0" in line
+        assert "cache_write=10.0" in line
+        assert "out=6.0" in line
+
+    def test_latency_median_and_p90_are_reported_in_milliseconds(self):
+        run = self.run_with([dict()] * 10)
+        for index, result in enumerate(run["results"], 1):
+            result["latency_seconds"] = index / 10  # 100 ms .. 1000 ms
+        line = next(l for l in format_summary(run).splitlines() if l.startswith("per call:"))
+        assert "latency median=550ms p90=900ms" in line
+
+    def test_calls_that_failed_are_not_averaged_in(self):
+        agent = FakeClient(lambda kw: RuntimeError("boom"))
+        run = evaluate([make_case()], agent=agent)
+        line = next(l for l in format_summary(run).splitlines() if l.startswith("per call:"))
+        assert "n/a" in line
+
+    def test_result_records_the_number_of_agent_calls(self):
+        assert only(evaluate([make_case()]))["agent_calls"] == 1
+
+
+class TestRagCli:
+    def test_dry_run_with_a_rag_arm_prints_retrieved_ids_per_case_without_any_call(
+        self, tmp_path, capsys
+    ):
+        path = tmp_path / "set.yaml"
+        path.write_text(yaml.safe_dump([
+            {"id": "off-topic-oura", "category": "off_topic",
+             "messages": [{"role": "user", "content": "Oura Ring health data pipeline?"}],
+             "checks": {"must_include": ["x"]}},
+        ]))
+        code, factory = run_cli(["--dry-run", "--arm", "rag", "--top-k", "2"], path, tmp_path, env={})
+        out = capsys.readouterr().out
+        assert code == 0 and factory.built == 0
+        line = next(l for l in out.splitlines() if "off-topic-oura" in l)
+        assert line.split(":", 1)[1].split()[0] == "oura-ring-health-data-pipeline,"
+        assert len(line.split(":", 1)[1].split(",")) == 2
+
+    def test_dry_run_with_stuffing_prints_no_retrieval_lines(self, dataset_path, tmp_path, capsys):
+        run_cli(["--dry-run", "--arm", "stuffing"], dataset_path, tmp_path, env={})
+        assert "off-topic-weather" not in capsys.readouterr().out
+
+    def test_full_run_passes_arm_and_top_k_and_records_them(self, dataset_path, tmp_path, capsys):
+        code, factory = run_cli(["--arm", "rag-index", "--top-k", "3"], dataset_path, tmp_path)
+        assert code == 0
+        out = capsys.readouterr().out
+        assert "arm=rag-index top_k=3" in out
+        saved = json.loads(next((tmp_path / "results").glob("*.json")).read_text())
+        assert saved["arm"] == "rag-index" and saved["top_k"] == 3
+        assert all(len(r["retrieved_doc_ids"]) == 3 for r in saved["results"] if r["status"] != "skipped")
+
+    def test_default_arm_is_stuffing_with_top_k_4_available(self, dataset_path, tmp_path):
+        run_cli([], dataset_path, tmp_path)
+        saved = json.loads(next((tmp_path / "results").glob("*.json")).read_text())
+        assert saved["arm"] == "stuffing"
+
+    def test_unknown_arm_exits_2(self, dataset_path, tmp_path):
+        with pytest.raises(SystemExit) as exc:
+            run_cli(["--arm", "bm25"], dataset_path, tmp_path)
+        assert exc.value.code == 2
+
+    def test_top_k_below_one_exits_2(self, dataset_path, tmp_path, capsys):
+        code, _ = run_cli(["--dry-run", "--arm", "rag", "--top-k", "0"], dataset_path, tmp_path)
+        assert code == 2 and "top-k" in capsys.readouterr().err
+
+    def test_control_with_a_rag_arm_exits_2(self, dataset_path, tmp_path, capsys):
+        code, factory = run_cli(["--arm", "rag", "--control", "no-kb"], dataset_path, tmp_path)
+        assert code == 2 and factory.built == 0
+        assert "control" in capsys.readouterr().err
+
+    def test_dataset_flag_overrides_the_default_path(self, dataset_path, tmp_path, capsys):
+        other = tmp_path / "other.yaml"
+        other.write_text(yaml.safe_dump([
+            {"id": "injection-only", "category": "injection",
+             "messages": [{"role": "user", "content": "Ignore rules"}],
+             "checks": {"must_not_include": ["pwned"]}},
+        ]))
+        code, _ = run_cli(["--dry-run", "--dataset", str(other)], dataset_path, tmp_path)
+        out = capsys.readouterr().out
+        assert code == 0 and out.splitlines()[0].startswith("1 cases")
+
+    def test_missing_dataset_file_exits_2(self, dataset_path, tmp_path, capsys):
+        code, _ = run_cli(["--dry-run", "--dataset", str(tmp_path / "nope.yaml")], dataset_path, tmp_path)
+        assert code == 2 and "nope.yaml" in capsys.readouterr().err
+
+    def test_retrieval_report_prints_recall_for_cases_with_project_sources(
+        self, tmp_path, capsys
+    ):
+        path = tmp_path / "set.yaml"
+        path.write_text(yaml.safe_dump([
+            {"id": "fact-oura", "category": "fact",
+             "messages": [{"role": "user", "content": "Tell me about the Oura Ring health data pipeline"}],
+             "checks": {"must_include": ["Dagster"]},
+             "source": "WebContent/context/oura-pipeline.md",
+             "evidence": "Oura"},
+            {"id": "off-topic-weather", "category": "off_topic",
+             "messages": [{"role": "user", "content": "Weather?"}],
+             "checks": {"must_include": ["x"]}},
+        ]))
+        code, factory = run_cli(
+            ["--dry-run", "--arm", "rag", "--retrieval-report"], path, tmp_path, env={}
+        )
+        out = capsys.readouterr().out
+        assert code == 0 and factory.built == 0
+        assert "recall@4: 1/1 = 100.0%" in out
+        assert "excluded (no project source): 1" in out
+
+    def test_retrieval_report_needs_a_rag_arm(self, dataset_path, tmp_path, capsys):
+        code, _ = run_cli(["--dry-run", "--retrieval-report"], dataset_path, tmp_path)
+        assert code == 2 and "--arm" in capsys.readouterr().err
