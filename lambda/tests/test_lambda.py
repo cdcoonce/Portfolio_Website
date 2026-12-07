@@ -559,7 +559,20 @@ class TestInstructionWording:
         prompt = build_system_prompt()
         assert "Technology Index above" in prompt
         assert "When referencing a project, include its URL" in prompt
-        assert "at most 150 words, no headings" in prompt
+        assert "2-3 sentences maximum" in prompt
+
+    def test_length_limits_close_the_instructions(self):
+        from lambda_function import build_system_prompt
+        prompt = build_system_prompt()
+        block = prompt[prompt.index("- LENGTH LIMITS"):]
+        assert prompt.index("- LENGTH LIMITS") > prompt.index("- Be friendly and professional.")
+        assert "never more than 120 words" in block
+        assert "The link is never what you cut" in block
+        assert "ONE paragraph" in block
+        assert "do not raise this limit" in block
+        assert "No headings, no bold text" in block
+        assert "one line per item" in block
+        assert prompt.rstrip().endswith("even if every fact in it is right.")
 
 
 class TestIndexExcludedTools:
