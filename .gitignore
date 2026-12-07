@@ -28,3 +28,6 @@ tests/snapshots/
 lambda/package/
 lambda/deployment*.zip
 lambda/output.json
+
+# Chat eval run output
+evals/results/

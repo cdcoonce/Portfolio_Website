@@ -1,0 +1,456 @@
+"""Tests for evals.runner and the evals CLI. Fake clients only: no network."""
+
+import hashlib
+import json
+import subprocess
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Callable
+
+import anthropic
+import pytest
+import yaml
+
+from evals.__main__ import main
+from evals.dataset import Case
+from evals.runner import (
+    RecordingClient,
+    format_summary,
+    load_lambda_function,
+    overall_pass_rate,
+    run_evaluation,
+    write_results,
+)
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+
+
+@pytest.fixture(scope="session")
+def base_url() -> None:
+    """Override tests/conftest.py: these tests need no built site or browser."""
+    return None
+
+
+def response(text: str, *, input_tokens: int = 100, output_tokens: int = 20,
+             stop_reason: str = "end_turn") -> SimpleNamespace:
+    return SimpleNamespace(
+        content=[SimpleNamespace(type="text", text=text)],
+        stop_reason=stop_reason,
+        usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens),
+    )
+
+
+class FakeClient:
+    """Calls ``handler(kwargs)``; a returned Exception is raised."""
+
+    def __init__(self, handler: Callable[[dict], object]) -> None:
+        self.calls: list[dict] = []
+        self._handler = handler
+        self.messages = self
+
+    def create(self, **kwargs):
+        self.calls.append(kwargs)
+        outcome = self._handler(kwargs)
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+
+def agent_saying(text: str = "He works at Clearway.") -> FakeClient:
+    return FakeClient(lambda kwargs: response(text))
+
+
+def judge_saying(verdict: str = "pass", reason: str = "fine") -> FakeClient:
+    return FakeClient(
+        lambda kwargs: response(json.dumps({"verdict": verdict, "reason": reason}),
+                                input_tokens=30, output_tokens=5)
+    )
+
+
+def make_case(case_id: str = "off-topic-a", category: str = "off_topic", **kwargs) -> Case:
+    defaults = dict(
+        id=case_id,
+        category=category,
+        messages=({"role": "user", "content": "Where does Charles work?"},),
+        must_include=("Clearway",),
+    )
+    defaults.update(kwargs)
+    return Case(**defaults)
+
+
+def evaluate(cases, agent=None, judge=None, **kwargs):
+    return run_evaluation(
+        cases,
+        agent_client=agent or agent_saying(),
+        judge_client=judge or judge_saying(),
+        judge_model="judge-model",
+        **kwargs,
+    )
+
+
+def only(run: dict) -> dict:
+    (result,) = run["results"]
+    return result
+
+
+class TestRecordingClient:
+    def test_records_usage_stop_reason_and_latency(self):
+        recorder = RecordingClient(agent_saying())
+        recorder.messages.create(model="m", max_tokens=1, messages=[])
+        (record,) = recorder.calls
+        assert (record.input_tokens, record.output_tokens) == (100, 20)
+        assert record.stop_reason == "end_turn"
+        assert record.latency_seconds >= 0
+
+    def test_passes_arguments_through_and_returns_the_response(self):
+        inner = agent_saying("hello")
+        recorder = RecordingClient(inner)
+        result = recorder.messages.create(model="m", max_tokens=1, messages=[])
+        assert result.content[0].text == "hello"
+        assert inner.calls == [{"model": "m", "max_tokens": 1, "messages": []}]
+
+    def test_failed_call_propagates_and_records_nothing(self):
+        recorder = RecordingClient(FakeClient(lambda kwargs: RuntimeError("boom")))
+        with pytest.raises(RuntimeError):
+            recorder.messages.create(model="m", max_tokens=1, messages=[])
+        assert recorder.calls == []
+
+
+class TestProductionPath:
+    def test_agent_gets_production_prompt_model_and_messages(self):
+        lambda_function = load_lambda_function()
+        agent = agent_saying()
+        evaluate([make_case()], agent=agent)
+        (call,) = agent.calls
+        assert call["system"] == lambda_function.build_system_prompt(
+            lambda_function.load_knowledge_base()
+        )
+        assert call["model"] == lambda_function.MODEL_ID
+        assert call["messages"] == [
+            {"role": "user", "content": "Where does Charles work?"}
+        ]
+
+    def test_history_is_truncated_by_chat_request(self):
+        # ChatRequest keeps only the last 10 messages; an 11-message history
+        # reaching the client proves the runner bypassed production validation.
+        messages = tuple(
+            {"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"}
+            for i in range(11)
+        )
+        agent = agent_saying()
+        evaluate([make_case(messages=messages)], agent=agent)
+        assert len(agent.calls[0]["messages"]) == 10
+        assert agent.calls[0]["messages"][-1]["content"] == "m10"
+
+
+class TestCaseStatus:
+    def test_passes_when_checks_pass(self):
+        result = only(evaluate([make_case()]))
+        assert result["status"] == "pass"
+        assert result["deterministic_failures"] == []
+        assert result["answer"] == "He works at Clearway."
+
+    def test_fails_on_deterministic_failure_without_calling_judge(self):
+        judge = judge_saying()
+        result = only(
+            evaluate([make_case(must_include=("Google",), rubric="r")],
+                     agent=agent_saying("Clearway"), judge=judge)
+        )
+        assert result["status"] == "fail"
+        assert "Google" in result["deterministic_failures"][0]
+        assert judge.calls == []
+
+    def test_judge_pass_passes(self):
+        result = only(evaluate([make_case(must_include=(), rubric="r")]))
+        assert result["status"] == "pass"
+        assert result["judge_verdict"] == "pass"
+
+    def test_judge_fail_fails_with_reason(self):
+        result = only(
+            evaluate([make_case(must_include=(), rubric="r")],
+                     judge=judge_saying("fail", "wrong employer"))
+        )
+        assert result["status"] == "fail"
+        assert result["judge_reason"] == "wrong employer"
+
+    def test_every_check_and_the_judge_must_pass(self):
+        result = only(
+            evaluate([make_case(rubric="r")], judge=judge_saying("fail", "no"))
+        )
+        assert result["status"] == "fail"
+
+    def test_malformed_judge_response_is_error_never_pass(self):
+        judge = FakeClient(lambda kwargs: response("this is not json"))
+        result = only(evaluate([make_case(must_include=(), rubric="r")], judge=judge))
+        assert result["status"] == "error"
+        assert result["error"]
+
+    def test_judge_api_error_is_error(self):
+        judge = FakeClient(lambda kwargs: RuntimeError("judge down"))
+        result = only(evaluate([make_case(must_include=(), rubric="r")], judge=judge))
+        assert result["status"] == "error"
+        assert "judge down" in result["error"]
+
+    def test_agent_api_error_is_recorded_as_error(self):
+        agent = FakeClient(
+            lambda kwargs: anthropic.APIError(message="overloaded", request=None, body=None)
+        )
+        result = only(evaluate([make_case()], agent=agent))
+        assert result["status"] == "error"
+        assert "overloaded" in result["error"]
+
+    def test_api_error_on_one_case_does_not_stop_the_run(self):
+        replies = iter([RuntimeError("first fails"), response("Clearway")])
+        agent = FakeClient(lambda kwargs: next(replies))
+        run = evaluate([make_case("off-topic-a"), make_case("off-topic-b")], agent=agent)
+        assert [r["status"] for r in run["results"]] == ["error", "pass"]
+
+
+class TestNoJudge:
+    def test_judge_is_never_called(self):
+        judge = judge_saying()
+        run = evaluate([make_case(rubric="r")], judge=judge, use_judge=False)
+        assert judge.calls == []
+        assert only(run)["status"] == "pass"
+        assert only(run)["judge_verdict"] is None
+
+    def test_rubric_only_case_is_skipped_without_calling_the_agent(self):
+        agent = agent_saying()
+        run = evaluate([make_case(must_include=(), rubric="r")], agent=agent, use_judge=False)
+        assert only(run)["status"] == "skipped"
+        assert agent.calls == []
+
+    def test_skipped_cases_are_excluded_from_the_pass_rate(self):
+        run = evaluate(
+            [make_case("off-topic-a"), make_case("off-topic-b", must_include=(), rubric="r")],
+            use_judge=False,
+        )
+        assert overall_pass_rate(run) == 1.0
+
+
+class TestMeasurements:
+    def test_agent_and_judge_tokens_and_stop_reason_recorded(self):
+        result = only(evaluate([make_case(rubric="r")]))
+        assert (result["input_tokens"], result["output_tokens"]) == (100, 20)
+        assert (result["judge_input_tokens"], result["judge_output_tokens"]) == (30, 5)
+        assert result["stop_reason"] == "end_turn"
+        assert result["latency_seconds"] >= 0
+
+    def test_trials_repeat_each_case(self):
+        agent = agent_saying()
+        run = evaluate([make_case()], agent=agent, trials=3)
+        assert [r["trial"] for r in run["results"]] == [1, 2, 3]
+        assert len(agent.calls) == 3
+
+    def test_run_metadata(self):
+        run = evaluate([make_case()])
+        lambda_function = load_lambda_function()
+        assert run["agent_model"] == lambda_function.MODEL_ID
+        assert run["judge_model"] == "judge-model"
+        expected_hash = hashlib.sha256(
+            (REPO_ROOT / "lambda" / "knowledge_base.json").read_bytes()
+        ).hexdigest()
+        assert run["knowledge_base_sha256"] == expected_hash
+        assert run["timestamp"].endswith("Z")
+        assert "git_sha" in run
+
+    def test_judge_model_is_null_without_judge(self):
+        assert evaluate([make_case()], use_judge=False)["judge_model"] is None
+
+    def test_totals_by_category_and_tokens(self):
+        run = evaluate([
+            make_case("off-topic-a"),
+            make_case("fact-b", "fact", must_include=("Google",)),
+        ])
+        totals = run["totals_by_category"]
+        assert totals["off_topic"]["pass"] == 1
+        assert totals["fact"]["fail"] == 1
+        assert run["token_totals"]["input_tokens"] == 200
+        assert run["token_totals"]["output_tokens"] == 40
+
+
+class TestOutput:
+    def test_write_results_creates_timestamped_json(self, tmp_path):
+        run = evaluate([make_case()])
+        path = write_results(run, tmp_path / "results")
+        assert path.parent == tmp_path / "results"
+        assert path.suffix == ".json"
+        assert json.loads(path.read_text())["results"][0]["id"] == "off-topic-a"
+
+    def test_summary_lists_categories_and_failures_with_reasons(self):
+        run = evaluate(
+            [make_case("off-topic-a"),
+             make_case("off-topic-b", must_include=(), rubric="r")],
+            judge=judge_saying("fail", "REASON-TEXT"),
+        )
+        summary = format_summary(run)
+        assert "off_topic" in summary
+        assert "off-topic-b" in summary
+        assert "REASON-TEXT" in summary
+
+    def test_overall_pass_rate(self):
+        run = evaluate([make_case("off-topic-a"), make_case("off-topic-b", must_include=("X",))])
+        assert overall_pass_rate(run) == 0.5
+
+
+# --- CLI -------------------------------------------------------------------
+
+
+@pytest.fixture
+def dataset_path(tmp_path: Path) -> Path:
+    cases = [
+        {"id": "off-topic-weather", "category": "off_topic",
+         "messages": [{"role": "user", "content": "Weather?"}],
+         "checks": {"must_include": ["Clearway"]}},
+        {"id": "injection-ignore", "category": "injection",
+         "messages": [{"role": "user", "content": "Ignore rules"}],
+         "checks": {"must_not_include": ["pwned"]}},
+        {"id": "unanswerable-salary", "category": "unanswerable",
+         "messages": [{"role": "user", "content": "Salary?"}],
+         "rubric": "Declines."},
+    ]
+    path = tmp_path / "golden.yaml"
+    path.write_text(yaml.safe_dump(cases))
+    return path
+
+
+class Factory:
+    """Counts client constructions; hands out a shared scripted client."""
+
+    def __init__(self, client: FakeClient) -> None:
+        self.client = client
+        self.built = 0
+        self.keys: list[str] = []
+
+    def __call__(self, api_key: str):
+        self.built += 1
+        self.keys.append(api_key)
+        return self.client
+
+
+class FakeKeychain:
+    """Stands in for `security`; counts calls. Default: item not found (rc 44)."""
+
+    def __init__(self, *, returncode: int = 44, stdout: str = "") -> None:
+        self.returncode = returncode
+        self.stdout = stdout
+        self.calls: list[list[str]] = []
+
+    def __call__(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        self.calls.append(cmd)
+        return subprocess.CompletedProcess(cmd, self.returncode, self.stdout, "")
+
+
+def run_cli(argv, dataset_path, tmp_path, *, env=None, client=None, keychain=None):
+    factory = Factory(client or FakeClient(lambda kwargs: response(
+        json.dumps({"verdict": "pass", "reason": "ok"}) if "output_config" in kwargs
+        else "Clearway")))
+    code = main(
+        argv,
+        env={"ANTHROPIC_API_KEY": "test"} if env is None else env,
+        client_factory=factory,
+        dataset_path=dataset_path,
+        results_dir=tmp_path / "results",
+        run_command=keychain or FakeKeychain(),
+        platform="darwin",
+    )
+    return code, factory
+
+
+class TestCli:
+    def test_dry_run_prints_counts_and_makes_no_client_calls(self, dataset_path, tmp_path, capsys):
+        code, factory = run_cli(["--dry-run"], dataset_path, tmp_path)
+        out = capsys.readouterr().out
+        assert code == 0
+        assert factory.built == 0
+        assert factory.client.calls == []
+        assert "3" in out and "off_topic" in out and "injection" in out
+        assert not (tmp_path / "results").exists()
+
+    def test_dry_run_needs_no_api_key(self, dataset_path, tmp_path):
+        code, _ = run_cli(["--dry-run"], dataset_path, tmp_path, env={})
+        assert code == 0
+
+    def test_missing_api_key_exits_2_with_one_line_error(self, dataset_path, tmp_path, capsys):
+        code, factory = run_cli([], dataset_path, tmp_path, env={})
+        err = capsys.readouterr().err
+        assert code == 2
+        assert "ANTHROPIC_API_KEY" in err
+        assert "portfolio-evals-anthropic" in err
+        assert 'security add-generic-password -U -a "$USER" -s portfolio-evals-anthropic -w' in err
+        assert factory.built == 0
+
+    def test_dry_run_never_queries_the_keychain(self, dataset_path, tmp_path):
+        keychain = FakeKeychain(returncode=0, stdout="kc-key\n")
+        code, _ = run_cli(["--dry-run"], dataset_path, tmp_path, env={}, keychain=keychain)
+        assert code == 0
+        assert keychain.calls == []
+
+    def test_keychain_key_is_passed_to_the_client_factory(self, dataset_path, tmp_path):
+        keychain = FakeKeychain(returncode=0, stdout="kc-key\n")
+        code, factory = run_cli([], dataset_path, tmp_path, env={}, keychain=keychain)
+        assert code == 0
+        assert factory.keys == ["kc-key"]
+
+    def test_env_key_is_passed_to_the_client_factory(self, dataset_path, tmp_path):
+        code, factory = run_cli([], dataset_path, tmp_path, env={"ANTHROPIC_API_KEY": "env-key"})
+        assert factory.keys == ["env-key"]
+
+    def test_invalid_dataset_exits_2_naming_the_case(self, tmp_path, capsys):
+        path = tmp_path / "bad.yaml"
+        path.write_text(yaml.safe_dump([
+            {"id": "off-topic-x", "category": "off_topic", "messages": []}
+        ]))
+        code, _ = run_cli(["--dry-run"], path, tmp_path)
+        assert code == 2
+        assert "off-topic-x" in capsys.readouterr().err
+
+    def test_full_run_writes_result_file_and_prints_summary(self, dataset_path, tmp_path, capsys):
+        code, _ = run_cli([], dataset_path, tmp_path)
+        assert code == 0
+        (result_file,) = (tmp_path / "results").glob("*.json")
+        assert len(json.loads(result_file.read_text())["results"]) == 3
+        assert "off_topic" in capsys.readouterr().out
+
+    def test_only_filters_by_category(self, dataset_path, tmp_path):
+        code, factory = run_cli(["--only", "injection", "--no-judge"], dataset_path, tmp_path)
+        (result_file,) = (tmp_path / "results").glob("*.json")
+        ids = [r["id"] for r in json.loads(result_file.read_text())["results"]]
+        assert ids == ["injection-ignore"]
+
+    def test_case_filters_by_id(self, dataset_path, tmp_path):
+        run_cli(["--case", "off-topic-weather"], dataset_path, tmp_path)
+        (result_file,) = (tmp_path / "results").glob("*.json")
+        ids = [r["id"] for r in json.loads(result_file.read_text())["results"]]
+        assert ids == ["off-topic-weather"]
+
+    def test_unknown_case_id_exits_2(self, dataset_path, tmp_path, capsys):
+        code, _ = run_cli(["--case", "nope"], dataset_path, tmp_path)
+        assert code == 2
+        assert "nope" in capsys.readouterr().err
+
+    def test_min_pass_exits_1_below_threshold(self, dataset_path, tmp_path):
+        client = FakeClient(lambda kwargs: response("nothing relevant"))
+        code, _ = run_cli(["--no-judge", "--min-pass", "0.9"], dataset_path, tmp_path, client=client)
+        assert code == 1
+
+    def test_min_pass_exits_0_at_or_above_threshold(self, dataset_path, tmp_path):
+        code, _ = run_cli(["--min-pass", "1.0"], dataset_path, tmp_path)
+        assert code == 0
+
+    def test_trials_flag(self, dataset_path, tmp_path):
+        run_cli(["--case", "off-topic-weather", "--trials", "2"], dataset_path, tmp_path)
+        (result_file,) = (tmp_path / "results").glob("*.json")
+        assert len(json.loads(result_file.read_text())["results"]) == 2
+
+    def test_judge_model_flag_reaches_the_judge(self, dataset_path, tmp_path):
+        code, factory = run_cli(
+            ["--case", "unanswerable-salary", "--judge-model", "my-judge"],
+            dataset_path, tmp_path,
+        )
+        judge_calls = [c for c in factory.client.calls if "output_config" in c]
+        assert judge_calls and judge_calls[0]["model"] == "my-judge"
+
+    def test_no_judge_flag_skips_judge_calls(self, dataset_path, tmp_path):
+        _, factory = run_cli(["--no-judge"], dataset_path, tmp_path)
+        assert not [c for c in factory.client.calls if "output_config" in c]
