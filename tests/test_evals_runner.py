@@ -13,6 +13,7 @@ import yaml
 
 from evals.__main__ import main
 from evals.dataset import Case
+from evals.fakes import FakeStreamManager, StreamingFakeClient, chunked, text_response
 from evals.retrieval import SYSTEM_SPLIT_SENTINEL, ProjectIndex, build_rag_prompt
 from evals.runner import (
     RecordingClient,
@@ -57,6 +58,12 @@ class FakeClient:
         if isinstance(outcome, Exception):
             raise outcome
         return outcome
+
+    def stream(self, **kwargs):
+        """``messages.stream`` over the same handler: the text blocks as one delta."""
+        outcome = self.create(**kwargs)
+        texts = [b.text for b in outcome.content if getattr(b, "type", None) == "text"]
+        return FakeStreamManager(texts, outcome)
 
 
 def agent_saying(text: str = "He works at Clearway.") -> FakeClient:
@@ -1304,3 +1311,80 @@ class TestToolsCli:
         with pytest.raises(SystemExit):
             main(["--help"])
         assert "tools" in capsys.readouterr().out
+
+
+# --- length cap on the tools arm ----------------------------------------------
+
+LONG = " ".join(f"Sentence number {i} says something useful here." for i in range(60))
+
+
+def long_stream_client() -> StreamingFakeClient:
+    return StreamingFakeClient((chunked(LONG), text_response(LONG, input_tokens=80,
+                                                            output_tokens=400)))
+
+
+class TestLengthCapEvals:
+    def case(self):
+        return make_case(must_include=("Sentence",))
+
+    def test_tools_arm_caps_by_default_and_records_it(self):
+        client = long_stream_client()
+        run = evaluate([self.case()], agent=client, arm="tools", use_judge=False)
+        result = only(run)
+        assert result["length_capped"] is True
+        assert result["stop_reason"] == "length_cap"
+        assert result["status"] == "pass"
+        assert "answer truncated at max_tokens" not in result["deterministic_failures"]
+        assert result["words"] <= 150
+        assert client.managers[0].exited_early and client.create_calls == []
+        assert run["length_cap"] is True
+
+    def test_recorder_counts_the_streamed_call_with_snapshot_usage(self):
+        client = long_stream_client()
+        result = only(evaluate([self.case()], agent=client, arm="tools", use_judge=False))
+        assert result["agent_calls"] == 1 and len(result["call_latencies"]) == 1
+        assert result["input_tokens"] == 80
+
+    def test_no_length_cap_uses_create(self):
+        client = long_stream_client()
+        run = evaluate([self.case()], agent=client, arm="tools", use_judge=False,
+                       length_cap=False)
+        assert only(run)["length_capped"] is False
+        assert client.stream_calls == [] and len(client.create_calls) == 1
+        assert run["length_cap"] is False
+
+    def test_other_arms_never_stream(self):
+        client = long_stream_client()
+        run = evaluate([self.case()], agent=client, use_judge=False)
+        assert client.stream_calls == [] and only(run)["length_capped"] is False
+        assert run["length_cap"] is False
+
+    def test_summary_counts_capped_trials(self):
+        run = evaluate([self.case()], agent=long_stream_client(), arm="tools",
+                       use_judge=False, trials=2)
+        assert "capped trials=2/2" in format_summary(run)
+        off = evaluate([self.case()], agent=long_stream_client(), arm="tools",
+                       use_judge=False, length_cap=False)
+        assert "capped trials" not in format_summary(off)
+
+
+class TestLengthCapCli:
+    def test_cap_is_on_by_default_for_the_tools_arm(self, dataset_path, tmp_path):
+        code, factory = run_cli(["--arm", "tools", "--no-judge"], dataset_path, tmp_path)
+        assert code == 0
+        saved = json.loads(next((tmp_path / "results").glob("*.json")).read_text())
+        assert saved["length_cap"] is True
+        assert all("length_capped" in r for r in saved["results"])
+
+    def test_no_length_cap_flag(self, dataset_path, tmp_path, capsys):
+        client = long_stream_client()
+        code, _ = run_cli(["--arm", "tools", "--no-judge", "--no-length-cap"],
+                          dataset_path, tmp_path, client=client)
+        assert code == 0 and client.stream_calls == []
+        saved = json.loads(next((tmp_path / "results").glob("*.json")).read_text())
+        assert saved["length_cap"] is False
+
+    def test_summary_prints_the_capped_count(self, dataset_path, tmp_path, capsys):
+        run_cli(["--arm", "tools", "--no-judge"], dataset_path, tmp_path,
+                client=long_stream_client())
+        assert "length cap: on; capped trials=" in capsys.readouterr().out

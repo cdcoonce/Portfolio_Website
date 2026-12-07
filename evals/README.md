@@ -20,7 +20,7 @@ uv run python -m evals --dry-run --arm rag --retrieval-report   # free retrieval
 Flags: `--only <category>`, `--case <id>`, `--trials N`, `--judge-model <id>`
 (default `claude-sonnet-5-5`), `--no-judge`, `--dry-run`, `--min-pass <fraction>`
 (applies to the case-trial pass rate), `--control <no-kb|no-instructions>`,
-`--no-cache` (see Prompt caching), `--arm <stuffing|rag|rag-index|tools>`, `--top-k <N>`,
+`--no-cache` (see Prompt caching), `--no-length-cap` (tools arm, see Length cap), `--arm <stuffing|rag|rag-index|tools>`, `--top-k <N>`,
 `--dataset <path>` (default `evals/golden.yaml`), `--retrieval-report` (see Retrieval arms).
 
 Exit codes: 0 ok, 1 pass rate below `--min-pass`, 2 usage, dataset or key error.
@@ -122,6 +122,28 @@ or need an exact count. Input from the model is validated; a bad call gets an
 (`MAX_TOOL_ROUNDS = 2` tool rounds, then an answer call with `tool_choice: none`; the
 tool definitions stay in the request so the cached prefix is unchanged).
 Production offers the tool unless the Lambda env var `CHAT_TOOLS_ENABLED` is `0`, `false`, `off` or `no`.
+
+### Length cap
+
+Production also streams the model call and enforces the answer length in code
+(`CHAT_LENGTH_CAP_ENABLED`, on unless `0`, `false`, `off` or `no`): a non-list
+answer over `LENGTH_CAP_WORDS = 150` words stops generation, is trimmed to a
+sentence end, gets its project link appended if the trim lost it, and ends the
+turn with `stop_reason` `length_cap`. Lists (two or more bullet or numbered lines)
+are never capped. The tools arm builds the agent as production does, so the cap is
+on; `--no-length-cap` turns it off for a comparison. The other arms never use it
+(their requests stay as pinned). Each trial records `length_capped`, the run
+records `length_cap`, and the summary prints `length cap: on; capped trials=k/N`.
+Lists are detected generously (fail open): one bullet or numbered line, one
+markdown table row, or a URL followed later by more text (one paragraph per item)
+is enough. A capped answer is up to 150 words plus the appended link (the link
+comes from the project named in the answer, else the one sharing the most
+distinctive title words with the answer and the question, else none). The cap checks
+every model call, so a prose preamble over 150 words before a tool call would be
+returned as the answer. Mid-stream transport errors are mapped to the same 502 as an
+API error. A capped answer is not an `answer truncated at max_tokens` failure. On a capped
+turn the token fields are partial: input and cache counts are real, `output_tokens`
+is the stream snapshot's placeholder, not the final count.
 
 Each trial adds `tool_calls` (name, validated input, `is_error`; no results),
 `call_latencies` (per model call) and `turn_latency_seconds` (the whole agent turn).

@@ -106,7 +106,8 @@ class _RecordingMessages:
         self._calls = calls
         self._cache_system_prompt = cache_system_prompt
 
-    def create(self, **kwargs: Any) -> Any:
+    def _prepare(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        """Apply the eval-only system rewrites (RAG split, caching on or off)."""
         system = kwargs.get("system")
         split_text = _split_candidate(system)
         if split_text is not None and SYSTEM_SPLIT_SENTINEL in split_text:
@@ -126,8 +127,9 @@ class _RecordingMessages:
                 else block
                 for block in system
             ]
-        started = time.perf_counter()
-        response = self._inner.create(**kwargs)
+        return kwargs
+
+    def _record(self, response: Any, started: float) -> None:
         latency = time.perf_counter() - started
         usage = getattr(response, "usage", None)
         self._calls.append(
@@ -142,7 +144,47 @@ class _RecordingMessages:
                 ),
             )
         )
+
+    def create(self, **kwargs: Any) -> Any:
+        kwargs = self._prepare(kwargs)
+        started = time.perf_counter()
+        response = self._inner.create(**kwargs)
+        self._record(response, started)
         return response
+
+    def stream(self, **kwargs: Any) -> "_RecordingStream":
+        """Proxy ``messages.stream``; the call is recorded when the context exits."""
+        return _RecordingStream(self, self._inner.stream(**self._prepare(kwargs)))
+
+
+class _RecordingStream:
+    """Context manager that records one streamed call, however it ends.
+
+    Usage comes from ``current_message_snapshot`` on exit: after a full read it
+    is the final message; after an early exit it is the partial snapshot, whose
+    input and cache counts are real and whose ``output_tokens`` is not final.
+    A stream that fails before producing a snapshot records nothing, like a
+    failed ``create``.
+    """
+
+    def __init__(self, owner: _RecordingMessages, manager: Any) -> None:
+        self._owner = owner
+        self._manager = manager
+        self._stream: Any = None
+        self._started = 0.0
+
+    def __enter__(self) -> Any:
+        self._started = time.perf_counter()
+        self._stream = self._manager.__enter__()
+        return self._stream
+
+    def __exit__(self, *exc_info: Any) -> Any:
+        try:
+            if exc_info[0] is None and self._stream is not None:
+                self._owner._record(self._stream.current_message_snapshot, self._started)
+        finally:
+            suppress = self._manager.__exit__(*exc_info)
+        return suppress
 
 
 class RecordingClient:
@@ -201,6 +243,8 @@ class CaseResult:
     turn_latency_seconds: float = 0.0
     # Tool calls the model made: {"name", "input", "is_error"}; no results.
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
+    # True when the server-side length cap stopped and trimmed the answer.
+    length_capped: bool = False
 
 
 @dataclass(frozen=True)
@@ -273,6 +317,7 @@ def run_case(
 
     calls_before = len(recorder.calls)
     started = time.perf_counter()
+    reply = None
     try:
         body = json.dumps({"messages": list(case.messages)})
         request = lambda_module.ChatRequest.from_body(body)
@@ -308,6 +353,10 @@ def run_case(
             result.cache_creation_input_tokens += record.cache_creation_input_tokens
             result.stop_reason = record.stop_reason
             result.latency_seconds += record.latency_seconds
+        if reply is not None and getattr(reply, "length_capped", False):
+            # The recorder saw the partial stream; the agent knows it capped it.
+            result.length_capped = True
+            result.stop_reason = reply.stop_reason
 
     result.words = count_words(result.answer)
     result.deterministic_failures = grade_deterministic(
@@ -390,6 +439,7 @@ def run_evaluation(
     prompt_caching: bool = True,
     arm: str = DEFAULT_ARM,
     top_k: int = DEFAULT_TOP_K,
+    length_cap: bool = True,
 ) -> dict[str, Any]:
     """Run cases sequentially through the production agent and grade them.
 
@@ -421,6 +471,10 @@ def run_evaluation(
         enabled on the production agent.
     top_k : int
         Projects retrieved per question on the RAG arms (at least 1).
+    length_cap : bool
+        Tools arm only (default True, as in production): the agent streams and
+        stops non-list answers over the word cap. Other arms never use it, so
+        their requests stay as pinned.
 
     Returns
     -------
@@ -448,6 +502,7 @@ def run_evaluation(
             client=recorder,
             system_prompt=build_agent_prompt(lambda_module),
             tools_enabled=True,
+            length_cap_enabled=length_cap,
         )
     else:
         knowledge_base = lambda_module.load_knowledge_base()
@@ -487,6 +542,7 @@ def run_evaluation(
         "control": control,
         "arm": arm,
         "top_k": top_k if arm in RAG_ARMS else None,
+        "length_cap": length_cap if arm == TOOLS_ARM else False,
         "prompt_caching": prompt_caching,
         "totals_by_category": by_category,
         "token_totals": tokens,
@@ -620,6 +676,9 @@ def format_summary(run: dict[str, Any]) -> str:
     )
     lines.append(_per_call_line(run))
     lines.append(_per_case_line(run))
+    if run.get("length_cap"):
+        capped = sum(bool(r.get("length_capped")) for r in run["results"])
+        lines.append(f"length cap: on; capped trials={capped}/{len(run['results'])}")
     for case_id, trials in _case_outcomes(run).items():
         passed = sum(t["status"] == "pass" for t in trials)
         if passed == len(trials):

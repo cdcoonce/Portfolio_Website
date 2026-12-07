@@ -21,6 +21,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 import anthropic
+import httpx
 
 MAX_MESSAGE_LENGTH = 1000
 MAX_ASSISTANT_MESSAGE_LENGTH = 8_000
@@ -36,6 +37,7 @@ SYSTEM_CACHE_CONTROL = {"type": "ephemeral"}
 # after them is the answer call (MAX_TOOL_ROUNDS + 1 model calls at most).
 MAX_TOOL_ROUNDS = 2
 TOOLS_ENV_VAR = "CHAT_TOOLS_ENABLED"
+LENGTH_CAP_ENV_VAR = "CHAT_LENGTH_CAP_ENABLED"
 
 
 # --- Error hierarchy with HTTP status semantics ---
@@ -768,6 +770,187 @@ def tools_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
     return str(source.get(TOOLS_ENV_VAR, "")).strip().lower() not in ("0", "false", "off", "no")
 
 
+def length_cap_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
+    """Whether the server-side length cap is on. On unless switched off.
+
+    ``CHAT_LENGTH_CAP_ENABLED`` set to ``0``, ``false``, ``off`` or ``no``
+    (case-insensitive) turns it off; unset or anything else leaves it on.
+    """
+    source = os.environ if env is None else env
+    return str(source.get(LENGTH_CAP_ENV_VAR, "")).strip().lower() not in (
+        "0",
+        "false",
+        "off",
+        "no",
+    )
+
+
+# ---------------------------------------------------------------------------
+# Length cap guard: pure functions, no I/O. The agent streams the model's
+# answer and stops generation once ``should_stop`` fires, then ``trim_to_cap``
+# and ``append_missing_link`` shape what is returned.
+# ---------------------------------------------------------------------------
+
+LENGTH_CAP_WORDS = 150
+LENGTH_CAP_STOP_REASON = "length_cap"
+_CLOSERS = "\"')\\]\u201d\u2019*_`"
+_LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+\u2022\u2013]|\d+[.)])[ \t]+\S", re.MULTILINE)
+_TABLE_ROW_RE = re.compile(r"^[ \t]*\|", re.MULTILINE)
+_URL_THEN_MORE_RE = re.compile(r"https?://[^\n]*\n\s*\S", re.IGNORECASE)
+_SENTENCE_END_RE = re.compile(r"[.!?][" + _CLOSERS + r"]*(?=\s+[A-Z])")
+_SPAN_END_RE = re.compile(r"[.!?][" + _CLOSERS + r"]*\Z")
+_INITIALS_RE = re.compile(r"(?:[A-Za-z]\.)+")
+_ABBREVIATIONS = frozenset({"vs.", "e.g.", "i.e.", "approx.", "dr.", "mr.", "mrs.", "ms.", "st."})
+_URL_RE = re.compile(r"https?://", re.IGNORECASE)
+_UNCLOSED_LINK_RES = (
+    re.compile(r"\[[^\]]*\Z"),  # [text with no ] yet
+    re.compile(r"\[[^\]]*\]\([^)]*\Z"),  # [text](target with no ) yet
+)
+# Title words too generic to identify a project (plus anything under 4 letters).
+_LINK_STOPWORDS = frozenset(
+    {
+        "analysis", "analytics", "project", "projects", "data", "pipeline", "dashboard",
+        "with", "using", "from", "that", "this", "their", "model", "models", "report",
+        "trade", "google",  # "trade-off" and the employer-side "Google Analytics" turn up in non-project answers
+    }
+)
+
+
+def is_list_shaped(text: str) -> bool:
+    """True when ``text`` looks like a list, in which case it is never cut.
+
+    Fails open (``MAX_TOKENS`` still bounds a list). Any of: one line starting
+    with a bullet (``-``, ``*``, ``+``, ``\u2022``, ``\u2013``) or a number
+    (``1.`` or ``1)``); one markdown table row (a line starting with ``|``); or
+    an http(s) URL followed later by a newline and more text (a list written as
+    one paragraph per item, each ending in its link).
+    """
+    return bool(
+        _LIST_ITEM_RE.search(text) or _TABLE_ROW_RE.search(text) or _URL_THEN_MORE_RE.search(text)
+    )
+
+
+def should_stop(text: str) -> bool:
+    """True when ``text`` is prose (not a list) of more than ``LENGTH_CAP_WORDS`` words."""
+    return len(text.split()) > LENGTH_CAP_WORDS and not is_list_shaped(text)
+
+
+def _ends_abbreviation(span: str, end: int) -> bool:
+    """Whether the period closing ``span[:end]`` belongs to an abbreviation."""
+    match = re.search(r"\S+\Z", span[:end].rstrip(_CLOSERS + ".!?") + ".")
+    token = match.group() if match else ""
+    return token.lower() in _ABBREVIATIONS or bool(_INITIALS_RE.fullmatch(token))
+
+
+def _unclosed_markup_start(text: str) -> int | None:
+    """Index where a markdown link, ``**`` pair or backtick span is left open, else None."""
+    starts = [m.start() for rx in _UNCLOSED_LINK_RES if (m := rx.search(text))]
+    if text.count("**") % 2:
+        starts.append(text.rindex("**"))
+    if text.count("`") % 2:
+        starts.append(text.rindex("`"))
+    return min(starts) if starts else None
+
+
+def trim_to_cap(text: str) -> str:
+    """Keep at most ``LENGTH_CAP_WORDS`` words, ending on a sentence end.
+
+    The cut is the last sentence end (``.``, ``!`` or ``?``, optionally
+    followed by closing quotes, brackets or markdown ``*``, ``_``, backtick,
+    then whitespace and an uppercase letter, or the end of the kept span) in the
+    second half of the span; not after an abbreviation such as ``vs.`` or
+    ``U.S.``, and never inside a decimal or URL (no whitespace follows those
+    periods). With none there, the text is cut at a word boundary and ``\u2026``
+    is appended. A cut that would leave a markdown link, ``**`` or backtick
+    open backs off to before the opener (then the same ellipsis rule applies).
+    Whitespace inside the kept text is preserved; trailing whitespace is stripped.
+    A capped answer is therefore at most ``LENGTH_CAP_WORDS`` words, plus the
+    link ``append_missing_link`` may add.
+    """
+    words = list(re.finditer(r"\S+", text))
+    if len(words) <= LENGTH_CAP_WORDS:
+        return text.rstrip()
+    span = text[: words[LENGTH_CAP_WORDS - 1].end()]
+    ends = [m.end() for m in _SENTENCE_END_RE.finditer(span)]
+    tail = _SPAN_END_RE.search(span)
+    if tail:
+        ends.append(tail.end())
+    kept, at_sentence_end = span.rstrip(), False
+    for end in sorted(ends, reverse=True):
+        if end * 2 < len(span):
+            break
+        if not _ends_abbreviation(span, end):
+            kept, at_sentence_end = span[:end].rstrip(), True
+            break
+    start = _unclosed_markup_start(kept)
+    while start is not None:
+        backed = kept[:start].rstrip()
+        if not backed:
+            break
+        kept, at_sentence_end = backed, bool(_SPAN_END_RE.search(backed))
+        start = _unclosed_markup_start(kept)
+    if at_sentence_end:
+        return kept
+    last = re.search(r"\S+\Z", kept)
+    if last and _URL_RE.match(last.group()):
+        kept = kept[: last.start()].rstrip()
+    return kept.rstrip(",;:") + "\u2026"
+
+
+def _link_tokens(text: str) -> list[str]:
+    """Lowercase alphanumeric words of ``text``, with ``&`` read as ``and``."""
+    return re.findall(r"[^\W_]+", text.lower().replace("&", " and "))
+
+
+def append_missing_link(text: str, projects: list[dict], user_message: str = "") -> str:
+    """Append a project's URL to ``text`` when it has none and one clearly fits.
+
+    Only projects with an http(s) URL are considered. First, a project whose
+    title occurs in ``text`` as whole words (case-insensitive, ``&`` equals
+    ``and``, punctuation and spacing ignored); the earliest wins, then the
+    longest title. Otherwise the project sharing the most distinctive title
+    words (4+ letters, not generic like "analysis" or "data") with ``text`` plus
+    ``user_message``, if it strictly beats every other project. If neither
+    finds one, ``text`` is returned unchanged (a wrong link is worse than none),
+    as it is when ``text`` already contains an http(s) URL.
+    """
+    if _URL_RE.search(text):
+        return text
+    candidates = [
+        (str(p.get("title", "")), str(p["url"]).strip())
+        for p in projects
+        if str(p.get("url") or "").strip().lower().startswith(("http://", "https://"))
+    ]
+    haystack = " " + " ".join(_link_tokens(text)) + " "
+    best: tuple[int, int, str] | None = None
+    for title, url in candidates:
+        tokens = _link_tokens(title)
+        if not tokens:
+            continue
+        position = haystack.find(" " + " ".join(tokens) + " ")
+        if position < 0:
+            continue
+        candidate = (position, -len(tokens), url)
+        if best is None or candidate < best:
+            best = candidate
+    if best is not None:
+        return f"{text} {best[2]}"
+    seen = set(_link_tokens(text)) | set(_link_tokens(user_message))
+    scored = sorted(
+        (
+            (
+                len({t for t in _link_tokens(title) if len(t) >= 4 and t not in _LINK_STOPWORDS} & seen),
+                url,
+            )
+            for title, url in candidates
+        ),
+        reverse=True,
+    )
+    if scored and scored[0][0] >= 1 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        return f"{text} {scored[0][1]}"
+    return text
+
+
 class ChatRequest:
     """Validated conversation request — parse/validate/sanitize boundary.
 
@@ -1068,6 +1251,11 @@ class ChatReply:
         results are never kept.
     tools_enabled : bool
         Whether the agent offered tools (the log carries call counts only then).
+    length_capped : bool
+        True when the answer was cut by the length cap: generation was stopped
+        and ``stop_reason`` is ``"length_cap"``. ``output_tokens`` then holds
+        the stream snapshot's count (the ``message_start`` placeholder, not a
+        final figure); input and cache counts are real.
     """
 
     text: str
@@ -1080,6 +1268,7 @@ class ChatReply:
     model_calls: int = 1
     tool_calls: tuple[dict[str, Any], ...] = ()
     tools_enabled: bool = False
+    length_capped: bool = False
 
 
 _USAGE_FIELDS = (
@@ -1110,6 +1299,15 @@ def _assistant_blocks(blocks: list[Any]) -> list[dict[str, Any]]:
     return out
 
 
+@dataclass(frozen=True)
+class _CappedCall:
+    """A model call stopped by the length cap: text so far plus snapshot usage."""
+
+    text: str
+    model: str | None
+    usage: dict[str, int]
+
+
 def _usage_count(usage: Any, name: str) -> int:
     """Read a token count from a usage object; missing or None counts as 0."""
     value = getattr(usage, name, None)
@@ -1137,8 +1335,14 @@ class ChatAgent:
         existed. When True the ``query_projects`` tool is offered and its calls
         are run here (see :meth:`respond`).
     knowledge_base : dict | None
-        Source of the tool's projects and tool vocabulary; None loads the
-        bundled knowledge base. Unused unless ``tools_enabled``.
+        Source of the tool's projects and tool vocabulary (and of the project
+        links the length cap appends); None loads the bundled knowledge base.
+        Unused unless ``tools_enabled`` or ``length_cap_enabled``.
+    length_cap_enabled : bool
+        When False (default) every model call is ``messages.create``, exactly
+        as before. When True each call streams (``messages.stream``) and is
+        stopped as soon as a non-list answer passes ``LENGTH_CAP_WORDS``; the
+        answer is then trimmed and the reply is final (see :meth:`respond`).
     """
 
     def __init__(
@@ -1151,6 +1355,7 @@ class ChatAgent:
         cache_system_prompt: bool = True,
         tools_enabled: bool = False,
         knowledge_base: dict | None = None,
+        length_cap_enabled: bool = False,
     ) -> None:
         self._client = client
         self._system_prompt = system_prompt
@@ -1158,12 +1363,14 @@ class ChatAgent:
         self._max_tokens = max_tokens
         self._cache_system_prompt = cache_system_prompt
         self._tools_enabled = tools_enabled
+        self._length_cap_enabled = length_cap_enabled
         self._projects: list[dict] = []
         self._tool_names: list[str] = []
         self._tools: list[dict[str, Any]] = []
-        if tools_enabled:
+        if tools_enabled or length_cap_enabled:
             kb = knowledge_base if knowledge_base is not None else load_knowledge_base()
             self._projects = kb["projects"]
+        if tools_enabled:
             self._tool_names = build_tool_vocabulary(kb)
             self._tools = [build_query_projects_tool(self._projects)]
 
@@ -1178,6 +1385,60 @@ class ChatAgent:
                 "cache_control": dict(SYSTEM_CACHE_CONTROL),
             }
         ]
+
+    def _call_model(self, arguments: dict[str, Any]) -> Any:
+        """One model call; returns the response, or a ``_CappedCall`` on early stop.
+
+        Cap off: ``messages.create``. Cap on: ``messages.stream`` with the same
+        keyword arguments, read as text arrives. If ``should_stop`` never fires
+        the stream's final message is returned as ``create`` would have. If it
+        fires, the stream context is left at once (closing the connection ends
+        generation) and the text so far, with the snapshot's usage, is returned.
+        """
+        try:
+            if not self._length_cap_enabled:
+                return self._client.messages.create(**arguments)
+            text = ""
+            with self._client.messages.stream(**arguments) as stream:
+                for chunk in stream.text_stream:
+                    text += chunk
+                    if should_stop(text):
+                        snapshot = stream.current_message_snapshot
+                        usage = getattr(snapshot, "usage", None)
+                        return _CappedCall(
+                            text=text,
+                            model=getattr(snapshot, "model", None),
+                            usage={name: _usage_count(usage, name) for name in _USAGE_FIELDS},
+                        )
+                return stream.get_final_message()
+        except (anthropic.APIError, httpx.TransportError) as exc:
+            # A stream read mid-flight raises raw httpx errors (the SDK wraps only
+            # connection setup); map them as the create path's APIError is.
+            raise ApiError(str(exc)) from exc
+
+    def _capped_reply(
+        self,
+        capped: "_CappedCall",
+        request: ChatRequest,
+        totals: Mapping[str, int],
+        model_calls: int = 1,
+        **extra: Any,
+    ) -> "ChatReply":
+        """The final reply for an early-stopped call (no further model calls)."""
+        return ChatReply(
+            text=append_missing_link(
+                trim_to_cap(capped.text), self._projects, request.messages[-1]["content"]
+            ),
+            model=capped.model or self._model,
+            stop_reason=LENGTH_CAP_STOP_REASON,
+            input_tokens=totals["input_tokens"],
+            output_tokens=totals["output_tokens"],
+            cache_read_input_tokens=totals["cache_read_input_tokens"],
+            cache_creation_input_tokens=totals["cache_creation_input_tokens"],
+            model_calls=model_calls,
+            length_capped=True,
+            **extra,
+        )
 
     def respond(self, request: ChatRequest) -> "ChatReply":
         """Send messages to Claude, return the reply text with usage metadata.
@@ -1200,6 +1461,13 @@ class ChatAgent:
         the cached prefix stays identical) but sets ``tool_choice`` to none, so
         the model must answer in text.
 
+        With ``length_cap_enabled`` the answer is capped at ``LENGTH_CAP_WORDS``
+        words plus at most one appended project link, so it can run a little
+        over the cap. The cap checks every model call, so a prose preamble over
+        the cap written before a tool call ends the turn and is returned as the
+        answer. On a capped turn ``output_tokens`` is the stream's
+        ``message_start`` placeholder, not a final count.
+
         Raises
         ------
         ApiError
@@ -1209,15 +1477,16 @@ class ChatAgent:
         """
         if self._tools_enabled:
             return self._respond_with_tools(request)
-        try:
-            response = self._client.messages.create(
-                model=self._model,
-                max_tokens=self._max_tokens,
-                system=self._system_argument(),
-                messages=request.messages,
-            )
-        except anthropic.APIError as exc:
-            raise ApiError(str(exc)) from exc
+        response = self._call_model(
+            {
+                "model": self._model,
+                "max_tokens": self._max_tokens,
+                "system": self._system_argument(),
+                "messages": request.messages,
+            }
+        )
+        if isinstance(response, _CappedCall):
+            return self._capped_reply(response, request, response.usage)
 
         # Filter for TextBlock — future-proof against ToolUseBlock
         for block in response.content:
@@ -1255,10 +1524,18 @@ class ChatAgent:
             }
             if final_call:
                 arguments["tool_choice"] = {"type": "none"}
-            try:
-                response = self._client.messages.create(**arguments)
-            except anthropic.APIError as exc:
-                raise ApiError(str(exc)) from exc
+            response = self._call_model(arguments)
+            if isinstance(response, _CappedCall):
+                for name in _USAGE_FIELDS:
+                    totals[name] += response.usage[name]
+                return self._capped_reply(
+                    response,
+                    request,
+                    totals,
+                    call_number + 1,
+                    tool_calls=tuple(tool_calls),
+                    tools_enabled=True,
+                )
             usage = getattr(response, "usage", None)
             for name in _USAGE_FIELDS:
                 totals[name] += _usage_count(usage, name)
@@ -1346,6 +1623,7 @@ def create_default_agent() -> ChatAgent:
         client=anthropic.Anthropic(),
         system_prompt=build_system_prompt(),
         tools_enabled=tools_enabled_from_env(),
+        length_cap_enabled=length_cap_enabled_from_env(),
     )
 
 
@@ -1449,6 +1727,7 @@ def build_chat_log(
             cache_read_input_tokens=reply.cache_read_input_tokens,
             cache_creation_input_tokens=reply.cache_creation_input_tokens,
             answer_chars=len(reply.text),
+            length_capped=reply.length_capped,
         )
         if reply.tools_enabled:
             record.update(model_calls=reply.model_calls, tool_calls=len(reply.tool_calls))

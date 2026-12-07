@@ -972,6 +972,7 @@ class TestChatAgentRespond:
         client = RecordingClient(_full_response())
         monkeypatch.setattr(lambda_function.anthropic, "Anthropic", lambda: client)
         monkeypatch.setattr(lambda_function, "build_system_prompt", lambda: "KB PROMPT")
+        monkeypatch.setenv("CHAT_LENGTH_CAP_ENABLED", "0")  # these fakes only model create()
         lambda_function.create_default_agent().respond(self._request())
         assert client.calls[0]["system"][0]["cache_control"] == {"type": "ephemeral"}
 
@@ -2547,6 +2548,7 @@ class TestToolsEnabledFromEnv:
         client = RecordingClient(_full_response())
         monkeypatch.setattr(lambda_function.anthropic, "Anthropic", lambda: client)
         monkeypatch.setattr(lambda_function, "build_system_prompt", lambda: "KB PROMPT")
+        monkeypatch.setenv("CHAT_LENGTH_CAP_ENABLED", "0")  # these fakes only model create()
         if env_value is None:
             monkeypatch.delenv("CHAT_TOOLS_ENABLED", raising=False)
         else:
