@@ -20,7 +20,7 @@ uv run python -m evals --dry-run --arm rag --retrieval-report   # free retrieval
 Flags: `--only <category>`, `--case <id>`, `--trials N`, `--judge-model <id>`
 (default `claude-sonnet-5-5`), `--no-judge`, `--dry-run`, `--min-pass <fraction>`
 (applies to the case-trial pass rate), `--control <no-kb|no-instructions>`,
-`--no-cache` (see Prompt caching), `--arm <stuffing|rag|rag-index>`, `--top-k <N>`,
+`--no-cache` (see Prompt caching), `--arm <stuffing|rag|rag-index|tools>`, `--top-k <N>`,
 `--dataset <path>` (default `evals/golden.yaml`), `--retrieval-report` (see Retrieval arms).
 
 Exit codes: 0 ok, 1 pass rate below `--min-pass`, 2 usage, dataset or key error.
@@ -109,6 +109,28 @@ from recall and counted on the `excluded` line.
 ```bash
 uv run python -m evals --dry-run --arm rag-index --retrieval-report
 ```
+
+## Tools arm
+
+`--arm tools` is the stuffing prompt (byte-identical) with the production agent's
+optional tool path on (`ChatAgent(tools_enabled=True)`), still reached through
+`ChatRequest.from_body`. The model may call `query_projects`, a deterministic
+filter and sort over the project catalogue (tool, type, status, featured, year,
+month, sort, limit), for questions that combine conditions, need "oldest/newest"
+or need an exact count. Input from the model is validated; a bad call gets an
+`is_error` tool result, never an exception. A request makes at most 3 model calls
+(`MAX_TOOL_ROUNDS = 2` tool rounds, then an answer call with `tool_choice: none`; the
+tool definitions stay in the request so the cached prefix is unchanged).
+Production offers the tool unless the Lambda env var `CHAT_TOOLS_ENABLED` is `0`, `false`, `off` or `no`.
+
+Each trial adds `tool_calls` (name, validated input, `is_error`; no results),
+`call_latencies` (per model call) and `turn_latency_seconds` (the whole agent turn).
+`agent_calls` and the token fields are summed over the turn. The summary's
+`per call:` line stays per model call; the `per case:` line, printed for every arm,
+gives mean model calls per case, the share of cases with at least one tool call
+(0% on the other arms) and turn latency median and p90. `--control` and
+`--retrieval-report` do not apply to this arm (exit 2); `--dry-run --arm tools`
+validates the dataset and calls no API.
 
 ## Controls
 

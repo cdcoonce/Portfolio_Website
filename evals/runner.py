@@ -19,8 +19,10 @@ from evals.retrieval import SYSTEM_SPLIT_SENTINEL, ProjectIndex, build_rag_promp
 KNOWLEDGE_BASE_PATH = REPO_ROOT / "lambda" / "knowledge_base.json"
 STATUSES = ("pass", "fail", "error", "skipped")
 CONTROLS: tuple[str, ...] = ("no-kb", "no-instructions")
-ARMS: tuple[str, ...] = ("stuffing", "rag", "rag-index")
+ARMS: tuple[str, ...] = ("stuffing", "rag", "rag-index", "tools")
+RAG_ARMS: tuple[str, ...] = ("rag", "rag-index")
 DEFAULT_ARM = "stuffing"
+TOOLS_ARM = "tools"
 DEFAULT_TOP_K = 4
 TRUNCATED_FAILURE = "answer truncated at max_tokens"
 _INSTRUCTIONS_HEADING = "## Instructions"
@@ -191,6 +193,12 @@ class CaseResult:
     top_k: int | None = None
     retrieved_doc_ids: list[str] = field(default_factory=list)
     agent_calls: int = 0
+    # Per model call, in order; ``latency_seconds`` is their sum.
+    call_latencies: list[float] = field(default_factory=list)
+    # Wall clock of the whole agent turn (every model call plus tool runs).
+    turn_latency_seconds: float = 0.0
+    # Tool calls the model made: {"name", "input", "is_error"}; no results.
+    tool_calls: list[dict[str, Any]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -238,20 +246,22 @@ def run_case(
     judge_model: str,
     use_judge: bool,
     trial: int = 1,
+    arm: str = DEFAULT_ARM,
 ) -> CaseResult:
     """Run one trial of a case and grade it.
 
     Any exception from the agent or the judge is recorded as status ``error``
     so one bad case never stops a run. With ``rag`` set, the system prompt is
     built per case from the retrieved projects and ``agent`` is ignored; the
-    request still goes through ``ChatRequest.from_body``.
+    request still goes through ``ChatRequest.from_body``. On the tools arm the
+    agent's ``respond`` is used so the tool calls made are recorded.
     """
     result = CaseResult(
         id=case.id,
         category=case.category,
         trial=trial,
         status="error",
-        arm=rag.arm if rag else DEFAULT_ARM,
+        arm=rag.arm if rag else arm,
         top_k=rag.top_k if rag else None,
     )
     judged = use_judge and case.rubric is not None
@@ -260,6 +270,7 @@ def run_case(
         return result
 
     calls_before = len(recorder.calls)
+    started = time.perf_counter()
     try:
         body = json.dumps({"messages": list(case.messages)})
         request = lambda_module.ChatRequest.from_body(body)
@@ -275,13 +286,20 @@ def run_case(
                 index=rag.index,
             )
             case_agent = rag.make_agent(prefix + SYSTEM_SPLIT_SENTINEL + suffix)
-        result.answer = case_agent.reply(request)
+        if result.arm == TOOLS_ARM:
+            reply = case_agent.respond(request)
+            result.answer = reply.text
+            result.tool_calls = [dict(call) for call in reply.tool_calls]
+        else:
+            result.answer = case_agent.reply(request)
     except Exception as exc:  # noqa: BLE001 - recorded, run continues
         result.error = _describe(exc)
         return result
     finally:
+        result.turn_latency_seconds = time.perf_counter() - started
         for record in recorder.calls[calls_before:]:
             result.agent_calls += 1
+            result.call_latencies.append(record.latency_seconds)
             result.input_tokens += record.input_tokens
             result.output_tokens += record.output_tokens
             result.cache_read_input_tokens += record.cache_read_input_tokens
@@ -395,6 +413,8 @@ def run_evaluation(
         ``"rag-index"`` (as ``rag`` with the Technology Index kept in the prefix).
         Both RAG arms send two system blocks, the prefix cached and the
         retrieved projects not (see :func:`evals.retrieval.build_rag_prompt`).
+        ``"tools"`` is the stuffing prompt with the ``query_projects`` tool
+        enabled on the production agent.
     top_k : int
         Projects retrieved per question on the RAG arms (at least 1).
 
@@ -408,7 +428,7 @@ def run_evaluation(
         raise ValueError(f"unknown arm {arm!r}; expected one of {list(ARMS)}")
     if arm != DEFAULT_ARM and control is not None:
         raise ValueError(f"control {control!r} applies to the stuffing arm only, not {arm!r}")
-    if arm != DEFAULT_ARM and top_k < 1:
+    if arm in RAG_ARMS and top_k < 1:
         raise ValueError(f"top_k must be at least 1, got {top_k}")
     lambda_module = load_lambda_function()
     recorder = RecordingClient(agent_client, cache_system_prompt=prompt_caching)
@@ -418,6 +438,12 @@ def run_evaluation(
         agent = lambda_module.ChatAgent(
             client=recorder,
             system_prompt=build_agent_prompt(lambda_module, control),
+        )
+    elif arm == TOOLS_ARM:
+        agent = lambda_module.ChatAgent(
+            client=recorder,
+            system_prompt=build_agent_prompt(lambda_module),
+            tools_enabled=True,
         )
     else:
         knowledge_base = lambda_module.load_knowledge_base()
@@ -441,6 +467,7 @@ def run_evaluation(
             judge_model=judge_model,
             use_judge=use_judge,
             trial=trial,
+            arm=arm,
         )
         for case in cases
         for trial in range(1, trials + 1)
@@ -455,7 +482,7 @@ def run_evaluation(
         "trials": trials,
         "control": control,
         "arm": arm,
-        "top_k": top_k if arm != DEFAULT_ARM else None,
+        "top_k": top_k if arm in RAG_ARMS else None,
         "prompt_caching": prompt_caching,
         "totals_by_category": by_category,
         "token_totals": tokens,
@@ -494,12 +521,49 @@ def _reasons(result: dict[str, Any]) -> list[str]:
     ]
 
 
-def _per_call_line(run: dict[str, Any]) -> str:
-    """Mean tokens per agent call (uncached / cache read / cache write / output)
-    and median and p90 agent latency, over trials that made an agent call."""
-    called = [
+def _called(run: dict[str, Any]) -> list[dict[str, Any]]:
+    """Trials that made at least one agent call."""
+    return [
         r for r in run["results"] if r.get("agent_calls", 0 if r["status"] == "skipped" else 1)
     ]
+
+
+def _call_latencies_ms(result: dict[str, Any]) -> list[float]:
+    """Each model call's latency in ms; a single-call turn is its own latency."""
+    per_call = result.get("call_latencies") or []
+    if result.get("agent_calls", 1) > 1 and per_call:
+        return [seconds * 1000 for seconds in per_call]
+    return [result["latency_seconds"] * 1000]
+
+
+def _percentiles(values: list[float]) -> tuple[float, float]:
+    ordered = sorted(values)
+    return statistics.median(ordered), ordered[math.ceil(0.9 * len(ordered)) - 1]
+
+
+def _per_case_line(run: dict[str, Any]) -> str:
+    """Mean model calls per case, share of cases with a tool call, and the
+    median and p90 latency of the whole agent turn, over trials that made a call."""
+    called = _called(run)
+    if not called:
+        return "per case: n/a (no agent calls)"
+    mean_calls = sum(r.get("agent_calls", 1) for r in called) / len(called)
+    with_tools = sum(bool(r.get("tool_calls")) for r in called) / len(called)
+    line = (
+        f"per case: model calls={mean_calls:.2f} tool-call cases={with_tools:.1%} "
+        f"(n={len(called)})"
+    )
+    turns = [r["turn_latency_seconds"] * 1000 for r in called if r.get("turn_latency_seconds")]
+    if turns:
+        median, p90 = _percentiles(turns)
+        line += f"; turn latency median={median:.0f}ms p90={p90:.0f}ms"
+    return line
+
+
+def _per_call_line(run: dict[str, Any]) -> str:
+    """Mean tokens per agent call (uncached / cache read / cache write / output)
+    and median and p90 latency of one call, over trials that made an agent call."""
+    called = _called(run)
     calls = sum(r.get("agent_calls", 1) for r in called)
     if not calls:
         return "per call: n/a (no agent calls)"
@@ -507,14 +571,13 @@ def _per_call_line(run: dict[str, Any]) -> str:
     def mean(key: str) -> float:
         return sum(r.get(key, 0) for r in called) / calls
 
-    latencies = sorted(r["latency_seconds"] * 1000 for r in called)
-    p90 = latencies[math.ceil(0.9 * len(latencies)) - 1]
+    median, p90 = _percentiles([ms for r in called for ms in _call_latencies_ms(r)])
     return (
         f"per call: in uncached={mean('input_tokens'):.1f} "
         f"cache_read={mean('cache_read_input_tokens'):.1f} "
         f"cache_write={mean('cache_creation_input_tokens'):.1f} "
         f"out={mean('output_tokens'):.1f}; "
-        f"latency median={statistics.median(latencies):.0f}ms p90={p90:.0f}ms (n={calls})"
+        f"latency median={median:.0f}ms p90={p90:.0f}ms (n={calls})"
     )
 
 
@@ -552,6 +615,7 @@ def format_summary(run: dict[str, Any]) -> str:
         f"judge in={tokens['judge_input_tokens']} out={tokens['judge_output_tokens']}"
     )
     lines.append(_per_call_line(run))
+    lines.append(_per_case_line(run))
     for case_id, trials in _case_outcomes(run).items():
         passed = sum(t["status"] == "pass" for t in trials)
         if passed == len(trials):
