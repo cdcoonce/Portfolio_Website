@@ -17,7 +17,8 @@ uv run python -m evals --control no-kb    # control run, expected to score low
 
 Flags: `--only <category>`, `--case <id>`, `--trials N`, `--judge-model <id>`
 (default `claude-sonnet-5-5`), `--no-judge`, `--dry-run`, `--min-pass <fraction>`
-(applies to the case-trial pass rate), `--control <no-kb|no-instructions>`.
+(applies to the case-trial pass rate), `--control <no-kb|no-instructions>`,
+`--no-cache` (see Prompt caching).
 
 Exit codes: 0 ok, 1 pass rate below `--min-pass`, 2 usage, dataset or key error.
 
@@ -48,6 +49,21 @@ An API error on one case is an `error` and the run continues.
 
 With `--no-judge`, rubrics are ignored and rubric-only cases are `skipped`
 (excluded from the pass rate).
+
+## Prompt caching
+
+Every agent call sends the same large system prompt, so the runner marks it for
+Anthropic prompt caching (a `cache_control: ephemeral` text block) inside the
+recording wrapper. This is eval-only; the production Lambda is unchanged. The
+first call of a run writes the cache and later calls within about five minutes
+read it at a fraction of the input price. The judge call is not cached. Pass
+`--no-cache` to send the plain string instead.
+
+With caching on, the API's `input_tokens` excludes cached tokens, so the summary
+prints them separately (`agent in=… cache_read=… cache_write=… out=…`). The result
+file records `prompt_caching` (true/false), and `cache_read_input_tokens` and
+`cache_creation_input_tokens` per trial and in `token_totals`. The summary header
+shows `cache=on|off`.
 
 ## Controls
 

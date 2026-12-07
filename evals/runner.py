@@ -78,14 +78,22 @@ class CallRecord:
     output_tokens: int
     stop_reason: str | None
     latency_seconds: float
+    cache_read_input_tokens: int = 0
+    cache_creation_input_tokens: int = 0
 
 
 class _RecordingMessages:
-    def __init__(self, inner: Any, calls: list[CallRecord]) -> None:
+    def __init__(self, inner: Any, calls: list[CallRecord], cache_system_prompt: bool) -> None:
         self._inner = inner
         self._calls = calls
+        self._cache_system_prompt = cache_system_prompt
 
     def create(self, **kwargs: Any) -> Any:
+        system = kwargs.get("system")
+        if self._cache_system_prompt and isinstance(system, str):
+            kwargs["system"] = [
+                {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
+            ]
         started = time.perf_counter()
         response = self._inner.create(**kwargs)
         latency = time.perf_counter() - started
@@ -96,6 +104,10 @@ class _RecordingMessages:
                 output_tokens=getattr(usage, "output_tokens", 0),
                 stop_reason=getattr(response, "stop_reason", None),
                 latency_seconds=latency,
+                cache_read_input_tokens=getattr(usage, "cache_read_input_tokens", None) or 0,
+                cache_creation_input_tokens=(
+                    getattr(usage, "cache_creation_input_tokens", None) or 0
+                ),
             )
         )
         return response
@@ -108,11 +120,15 @@ class RecordingClient:
     ----------
     client : anthropic.Anthropic
         The client to wrap; only ``messages.create`` is proxied.
+    cache_system_prompt : bool
+        When True (default), a plain-string ``system`` argument is sent as one
+        text block marked ``cache_control: ephemeral`` so Anthropic prompt
+        caching applies. Any other ``system`` value is passed through as is.
     """
 
-    def __init__(self, client: Any) -> None:
+    def __init__(self, client: Any, *, cache_system_prompt: bool = True) -> None:
         self.calls: list[CallRecord] = []
-        self.messages = _RecordingMessages(client.messages, self.calls)
+        self.messages = _RecordingMessages(client.messages, self.calls, cache_system_prompt)
 
 
 @dataclass
@@ -130,6 +146,8 @@ class CaseResult:
     error: str | None = None
     input_tokens: int = 0
     output_tokens: int = 0
+    cache_read_input_tokens: int = 0
+    cache_creation_input_tokens: int = 0
     judge_input_tokens: int = 0
     judge_output_tokens: int = 0
     stop_reason: str | None = None
@@ -173,6 +191,8 @@ def run_case(
         for record in recorder.calls[calls_before:]:
             result.input_tokens += record.input_tokens
             result.output_tokens += record.output_tokens
+            result.cache_read_input_tokens += record.cache_read_input_tokens
+            result.cache_creation_input_tokens += record.cache_creation_input_tokens
             result.stop_reason = record.stop_reason
             result.latency_seconds += record.latency_seconds
 
@@ -231,6 +251,8 @@ def _summarise(results: list[CaseResult]) -> tuple[dict[str, dict[str, int]], di
     tokens = {
         "input_tokens": 0,
         "output_tokens": 0,
+        "cache_read_input_tokens": 0,
+        "cache_creation_input_tokens": 0,
         "judge_input_tokens": 0,
         "judge_output_tokens": 0,
     }
@@ -250,6 +272,7 @@ def run_evaluation(
     use_judge: bool = True,
     trials: int = 1,
     control: str | None = None,
+    prompt_caching: bool = True,
 ) -> dict[str, Any]:
     """Run cases sequentially through the production agent and grade them.
 
@@ -268,6 +291,9 @@ def run_evaluation(
     control : str | None
         ``None`` for a normal run, or one of :data:`CONTROLS` to swap in a
         degraded system prompt (see :func:`build_agent_prompt`).
+    prompt_caching : bool
+        Cache the agent's system prompt (eval-only; see :class:`RecordingClient`).
+        The judge call is never cached.
 
     Returns
     -------
@@ -277,7 +303,7 @@ def run_evaluation(
     """
     lambda_module = load_lambda_function()
     system_prompt = build_agent_prompt(lambda_module, control)
-    recorder = RecordingClient(agent_client)
+    recorder = RecordingClient(agent_client, cache_system_prompt=prompt_caching)
     agent = lambda_module.ChatAgent(
         client=recorder,
         system_prompt=system_prompt,
@@ -305,6 +331,7 @@ def run_evaluation(
         "knowledge_base_sha256": hashlib.sha256(KNOWLEDGE_BASE_PATH.read_bytes()).hexdigest(),
         "trials": trials,
         "control": control,
+        "prompt_caching": prompt_caching,
         "totals_by_category": by_category,
         "token_totals": tokens,
         "results": [asdict(r) for r in results],
@@ -353,7 +380,8 @@ def format_summary(run: dict[str, Any]) -> str:
     lines = [
         f"agent={run['agent_model']} judge={run['judge_model']} "
         f"git={run['git_sha']} trials={run['trials']} "
-        f"control={run.get('control') or 'none'}",
+        f"control={run.get('control') or 'none'} "
+        f"cache={'on' if run.get('prompt_caching', True) else 'off'}",
         f"{'category':<14}{'passed':>9}{'pass':>6}{'fail':>6}{'error':>7}{'skipped':>9}",
     ]
     for category, counts in run["totals_by_category"].items():
@@ -367,7 +395,10 @@ def format_summary(run: dict[str, Any]) -> str:
     lines.append(f"overall pass rate: {overall_pass_rate(run):.1%}")
     tokens = run["token_totals"]
     lines.append(
-        f"tokens: agent in={tokens['input_tokens']} out={tokens['output_tokens']}; "
+        f"tokens: agent in={tokens['input_tokens']} "
+        f"cache_read={tokens.get('cache_read_input_tokens', 0)} "
+        f"cache_write={tokens.get('cache_creation_input_tokens', 0)} "
+        f"out={tokens['output_tokens']}; "
         f"judge in={tokens['judge_input_tokens']} out={tokens['judge_output_tokens']}"
     )
     for case_id, trials in _case_outcomes(run).items():
