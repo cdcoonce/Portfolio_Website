@@ -105,10 +105,14 @@ def test_controls_stay_short_with_no_word_cap(heldout4):
 
 def test_project_detail_and_list_cases_require_a_url(heldout4):
     for case in heldout4:
-        if any(m in case.id for m in ("-detail-", "-list-", "multi-ho4-expand-")) and (
-            "clearway" not in case.id
-        ):
+        if any(m in case.id for m in ("-detail-", "-list-")):
             assert case.must_include_url, case.id
+
+
+def test_follow_up_expand_cases_do_not_require_a_repeated_url(heldout4):
+    # The link was already given in the earlier turn of the conversation.
+    for case in _with_marker(heldout4, "multi-ho4-expand-"):
+        assert not case.must_include_url, case.id
 
 
 def test_detail_cases_cover_at_least_ten_projects(heldout4):

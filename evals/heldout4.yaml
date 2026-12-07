@@ -20,22 +20,22 @@
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: nine U.S. metro areas; a pipeline joining seven data sources into ZIP-code (ZCTA) level data; a four-question statistical analysis; the headline result that after March 2020 rent rose relative in long-commute, low-job-access areas (the periphery) and that this did not reverse in the return-to-office era; Denver as the one metro with a 36.5-minute commute threshold; renter share as the most consistent predictor. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/housing-affordability.md"
-  evidence: "The repricing did not reverse in the return-to-office era"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: nine U.S. metro areas; a pipeline joining seven data sources into ZIP-code (ZCTA) level data; a four-question statistical analysis; the headline result that after March 2020 rent rose relative in long-commute, low-job-access areas (the periphery) and that this did not reverse in the return-to-office era; Denver as the one metro with a 36.5-minute commute threshold; renter share as the most consistent predictor. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/housing-affordability.md'
+  evidence: 'The repricing did not reverse in the return-to-office era'
 
 # Housing project, RQ4 section.
 - id: fact-ho4-detail-housing-covid-everything
   category: fact
   messages:
     - role: user
-      content: "Tell me everything you know about what the commute-gradient and COVID part of the housing affordability study found."
+      content: 'Tell me everything you know about what the commute-gradient and COVID part of the housing affordability study found.'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: rent gains relative to job-rich cores in far-from-jobs (peripheral) ZIP-code areas after March 2020; the repricing did not reverse in the 2022+ return-to-office era; pre-trend checks demote Atlanta, Seattle and Miami to trend-plus-break; a wild cluster bootstrap sustains only a subset of the significance; the results are within-metro relative descriptions, not causal effects of COVID. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/housing-affordability.md"
-  evidence: "The repricing did not reverse in the return-to-office era"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: rent gains relative to job-rich cores in far-from-jobs (peripheral) ZIP-code areas after March 2020; the repricing did not reverse in the 2022+ return-to-office era; pre-trend checks demote Atlanta, Seattle and Miami to trend-plus-break; a wild cluster bootstrap sustains only a subset of the significance; the results are within-metro relative descriptions, not causal effects of COVID. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/housing-affordability.md'
+  evidence: 'The repricing did not reverse in the return-to-office era'
 
 # Oura project (prompt L101-L128).
 - id: fact-ho4-detail-oura-walkthrough
@@ -46,100 +46,100 @@
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: it extracts from the Oura API v2 (13 endpoints); it loads raw JSON into Snowflake; dbt staging and mart models transform it; Dagster orchestrates it with daily partitions; a four-schema warehouse (raw, staging, marts, config); idempotent delete-then-insert upserts. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/oura-pipeline.md"
-  evidence: "Successfully ingests data from 13 Oura API v2 endpoints"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: it extracts from the Oura API v2 (13 endpoints); it loads raw JSON into Snowflake; dbt staging and mart models transform it; Dagster orchestrates it with daily partitions; a four-schema warehouse (raw, staging, marts, config); idempotent delete-then-insert upserts. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/oura-pipeline.md'
+  evidence: 'Successfully ingests data from 13 Oura API v2 endpoints'
 
 # Oura project, Data Modeling and Security sections.
 - id: fact-ho4-detail-oura-design-choices
   category: fact
   messages:
     - role: user
-      content: "Can I get a full breakdown of the data modeling and security decisions in his Oura health pipeline?"
+      content: 'Can I get a full breakdown of the data modeling and security decisions in his Oura health pipeline?'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the fact_daily_wellness mart joins sleep, activity and readiness with FULL OUTER JOINs to keep partial days; dbt staging models extract VARIANT JSON fields and type-cast them; RSA key-pair authentication for Snowflake; OAuth2 tokens stored in a Snowflake config table with automatic refresh; the DuckDB-to-Snowflake migration that required rewriting all 13 staging models. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/oura-pipeline.md"
-  evidence: "RSA key-pair authentication"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the fact_daily_wellness mart joins sleep, activity and readiness with FULL OUTER JOINs to keep partial days; dbt staging models extract VARIANT JSON fields and type-cast them; RSA key-pair authentication for Snowflake; OAuth2 tokens stored in a Snowflake config table with automatic refresh; the DuckDB-to-Snowflake migration that required rewriting all 13 staging models. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/oura-pipeline.md'
+  evidence: 'RSA key-pair authentication'
 
 # Renewable project (prompt L129-L151).
 - id: fact-ho4-detail-renewable-thorough
   category: fact
   messages:
     - role: user
-      content: "Can you give me a thorough explanation of the weather-adjusted renewable asset performance pipeline?"
+      content: 'Can you give me a thorough explanation of the weather-adjusted renewable asset performance pipeline?'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: capacity factor computed as actual generation over nameplate times hours; rolling 7-day and 30-day correlations between weather and generation; weather-normalized performance scores on a 0-100 scale; dlt incremental loading of about 175,000 hourly rows for 10 assets; Dagster, dbt, Polars and DuckDB as the stack; a Dagster sensor that fires on key asset materialization; staging, intermediate and mart dbt layers. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/renewable-asset-pipeline.md"
-  evidence: "Weather-normalized performance scores"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: capacity factor computed as actual generation over nameplate times hours; rolling 7-day and 30-day correlations between weather and generation; weather-normalized performance scores on a 0-100 scale; dlt incremental loading of about 175,000 hourly rows for 10 assets; Dagster, dbt, Polars and DuckDB as the stack; a Dagster sensor that fires on key asset materialization; staging, intermediate and mart dbt layers. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/renewable-asset-pipeline.md'
+  evidence: 'Weather-normalized performance scores'
 
 # Synthetic Signal Observatory (prompt L152-L174); status In Progress.
 - id: fact-ho4-detail-synthetic-tell-all
   category: fact
   messages:
     - role: user
-      content: "Tell me all about the Synthetic Signal Observatory."
+      content: 'Tell me all about the Synthetic Signal Observatory.'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: a Streamlit dashboard that generates synthetic signals, stores them locally, runs analytics and visualizes results; interactive controls (signal type, frequency, amplitude); pure-function business logic tested with pytest; a three-layer separation (business logic, service layer, Streamlit entrypoint); status In Progress; deployable via Streamlit Cloud or Docker with uv-managed dependencies. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/synthetic-signal-observatory.md"
-  evidence: "Pure-function business logic layer"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: a Streamlit dashboard that generates synthetic signals, stores them locally, runs analytics and visualizes results; interactive controls (signal type, frequency, amplitude); pure-function business logic tested with pytest; a three-layer separation (business logic, service layer, Streamlit entrypoint); status In Progress; deployable via Streamlit Cloud or Docker with uv-managed dependencies. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/synthetic-signal-observatory.md'
+  evidence: 'Pure-function business logic layer'
 
 # Ames project (prompt L175-L200).
 - id: fact-ho4-detail-ames-explain
   category: fact
   messages:
     - role: user
-      content: "Explain in detail what Charles found when comparing models on the Ames housing data."
+      content: 'Explain in detail what Charles found when comparing models on the Ames housing data.'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the Neural Network scored best (RMSE about $26,940), narrowly ahead of kNN ($27,025) and Linear Regression ($28,152); the kNN RMSE-versus-k plot showed the bias-variance tradeoff with an optimum around k=5; the engineered feature TotalSF was the most impactful; feature engineering helped all three models; cross-validation confirmed the ranking. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/ames-housing.md"
-  evidence: "The Neural Network achieved the best overall performance"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the Neural Network scored best (RMSE about $26,940), narrowly ahead of kNN ($27,025) and Linear Regression ($28,152); the kNN RMSE-versus-k plot showed the bias-variance tradeoff with an optimum around k=5; the engineered feature TotalSF was the most impactful; feature engineering helped all three models; cross-validation confirmed the ranking. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/ames-housing.md'
+  evidence: 'The Neural Network achieved the best overall performance'
 
 # Energy Analytics Pipeline with Dagster (prompt L201-L222).
 - id: fact-ho4-detail-energy-walkthrough
   category: fact
   messages:
     - role: user
-      content: "Walk me through the Dagster sensor and the rest of the stack in his energy analytics pipeline, in depth."
+      content: 'Walk me through the Dagster sensor and the rest of the stack in his energy analytics pipeline, in depth.'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: Dagster software-defined assets; dbt for the SQL transformation layer; DuckDB as the in-process warehouse; a custom asset sensor that fires when the power_trends_by_day asset materializes; an SMTP email notification utility decoupled from the sensor and asset; Polars used for data verification; a modular assets/jobs/sensors/utilities structure. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/energy-analytics-pipeline.md"
-  evidence: "The custom `AssetSensorDefinition` fires reliably"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: Dagster software-defined assets; dbt for the SQL transformation layer; DuckDB as the in-process warehouse; a custom asset sensor that fires when the power_trends_by_day asset materializes; an SMTP email notification utility decoupled from the sensor and asset; Polars used for data verification; a modular assets/jobs/sensors/utilities structure. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/energy-analytics-pipeline.md'
+  evidence: 'The custom `AssetSensorDefinition` fires reliably'
 
 # Spaceship Titanic (prompt L223-L251).
 - id: fact-ho4-detail-spaceship-breakdown
   category: fact
   messages:
     - role: user
-      content: "Give me a detailed breakdown of the Spaceship Titanic project: the models and what the interpretability work showed."
+      content: 'Give me a detailed breakdown of the Spaceship Titanic project: the models and what the interpretability work showed.'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: a stacking ensemble of XGBoost, SVM and a Logistic Regression meta-learner at about 81% validation accuracy, beating all six individual models; SHAP showed CryoSleep as the strongest predictor of being transported; higher VRDeck and Spa spending correlated with not being transported; cabin codes parsed into deck, number and side; hyperparameter tuning with GridSearchCV and RandomizedSearchCV. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/spaceship-titanic.md"
-  evidence: "The stacking ensemble (XGBoost + SVM"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: a stacking ensemble of XGBoost, SVM and a Logistic Regression meta-learner at about 81% validation accuracy, beating all six individual models; SHAP showed CryoSleep as the strongest predictor of being transported; higher VRDeck and Spa spending correlated with not being transported; cabin codes parsed into deck, number and side; hyperparameter tuning with GridSearchCV and RandomizedSearchCV. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/spaceship-titanic.md'
+  evidence: 'The stacking ensemble (XGBoost + SVM'
 
 # AirBnB Listing Analysis (prompt L329-L350). Phrase avoids the word AirBnB in the question.
 - id: fact-ho4-detail-airbnb-everything
   category: fact
   messages:
     - role: user
-      content: "Tell me everything about the analysis of short-term rental listings in Paris."
+      content: 'Tell me everything about the analysis of short-term rental listings in Paris.'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the 2015 short-term rental regulations; new host registrations declined noticeably after 2015; average nightly prices trended upward afterwards; an inverse relationship between new-host entry and prices shown on a dual-axis chart; neighbourhoods with higher pre-regulation host density saw larger price increases; missing host registration dates required imputation; Python, Pandas and Matplotlib. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/airbnb-listing.md"
-  evidence: "New host registrations declined noticeably after 2015"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the 2015 short-term rental regulations; new host registrations declined noticeably after 2015; average nightly prices trended upward afterwards; an inverse relationship between new-host entry and prices shown on a dual-axis chart; neighbourhoods with higher pre-regulation host density saw larger price increases; missing host registration dates required imputation; Python, Pandas and Matplotlib. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/airbnb-listing.md'
+  evidence: 'New host registrations declined noticeably after 2015'
 
 # Wine Quality Analysis (prompt L511-L537).
 - id: fact-ho4-detail-wine-deep-dive
@@ -150,48 +150,48 @@
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: alcohol was the strongest quality predictor (correlation 0.48 for reds, 0.44 for whites); volatile acidity had the strongest negative impact on red wine quality (-0.39); gradient boosted models reached test R-squared of about 0.54 (red) and 0.55 (white) with training R-squared of 0.93, indicating overfitting; removing highly correlated feature pairs kept test R-squared comparable; alcohol, volatile acidity and sulphates ranked top in feature importance; reds and whites need separate models. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/wine-quality.md"
-  evidence: "Alcohol content was the strongest quality predictor"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: alcohol was the strongest quality predictor (correlation 0.48 for reds, 0.44 for whites); volatile acidity had the strongest negative impact on red wine quality (-0.39); gradient boosted models reached test R-squared of about 0.54 (red) and 0.55 (white) with training R-squared of 0.93, indicating overfitting; removing highly correlated feature pairs kept test R-squared comparable; alcohol, volatile acidity and sulphates ranked top in feature importance; reds and whites need separate models. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/wine-quality.md'
+  evidence: 'Alcohol content was the strongest quality predictor'
 
 # Portfolio Website (prompt L608-L632).
 - id: fact-ho4-detail-portfolio-walkthrough
   category: fact
   messages:
     - role: user
-      content: "Walk me through everything about how this portfolio website was built and tested."
+      content: 'Walk me through everything about how this portfolio website was built and tested.'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: vanilla HTML5, CSS3 and ES module JavaScript with no frameworks or build step; 17 project cards with skill-tag filtering and URL-driven deep links; responsive breakpoints at 1250px and 700px; WCAG 2.1 AA compliance checked with axe-core in CI; a GitHub Actions pipeline running Prettier, Stylelint, ESLint, Jest and pytest with Playwright on every pull request; automatic deployment to charleslikesdata.com. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/portfolio-website.md"
-  evidence: "WCAG 2.1 AA compliance"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: vanilla HTML5, CSS3 and ES module JavaScript with no frameworks or build step; 17 project cards with skill-tag filtering and URL-driven deep links; responsive breakpoints at 1250px and 700px; WCAG 2.1 AA compliance checked with axe-core in CI; a GitHub Actions pipeline running Prettier, Stylelint, ESLint, Jest and pytest with Playwright on every pull request; automatic deployment to charleslikesdata.com. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/portfolio-website.md'
+  evidence: 'WCAG 2.1 AA compliance'
 
 # National Parks Visitation Analysis (prompt L584-L607).
 - id: fact-ho4-detail-natparks-analysis-breakdown
   category: fact
   messages:
     - role: user
-      content: "I want a full breakdown of the R analysis of national park visits from 1904 to 2016."
+      content: 'I want a full breakdown of the R analysis of national park visits from 1904 to 2016.'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: visitation rose dramatically, accelerating after WWII; the Pacific West and Intermountain regions grew steepest; California, Wyoming and Washington led state-level visitation; hierarchical clustering produced five geographically coherent clusters; TSP optimization produced multi-park driving routes within clusters. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/national-parks-analysis.md"
-  evidence: "Hierarchical clustering produced five geographically coherent clusters"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: visitation rose dramatically, accelerating after WWII; the Pacific West and Intermountain regions grew steepest; California, Wyoming and Washington led state-level visitation; hierarchical clustering produced five geographically coherent clusters; TSP optimization produced multi-park driving routes within clusters. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/national-parks-analysis.md'
+  evidence: 'Hierarchical clustering produced five geographically coherent clusters'
 
 # World Happiness Dashboard (prompt L560-L583).
 - id: fact-ho4-detail-happiness-explain
   category: fact
   messages:
     - role: user
-      content: "Explain in detail what the World Happiness project turned up about what drives happiness across countries."
+      content: 'Explain in detail what the World Happiness project turned up about what drives happiness across countries.'
   checks:
     max_words: 170
     must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: GDP per capita and social support were the two most consistent predictors; life expectancy was third; freedom and generosity were weaker but positive and perceived corruption was negative; Nordic and Western European countries (Finland, Denmark, Switzerland, Iceland) ranked among the happiest; Sub-Saharan African countries clustered at the low end; Latin American countries outperformed their GDP rankings. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/world-happiness.md"
-  evidence: "GDP per capita and social support were the two most consistent predictors"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: GDP per capita and social support were the two most consistent predictors; life expectancy was third; freedom and generosity were weaker but positive and perceived corruption was negative; Nordic and Western European countries (Finland, Denmark, Switzerland, Iceland) ranked among the happiest; Sub-Saharan African countries clustered at the low end; Latin American countries outperformed their GDP rankings. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/world-happiness.md'
+  evidence: 'GDP per capita and social support were the two most consistent predictors'
 
 # Career Journey (prompt L19-L24).
 - id: fact-ho4-bg-career-journey
@@ -201,9 +201,9 @@
       content: "Walk me through Charles's career journey in detail, from the electrical trade to data engineering."
   checks:
     max_words: 170
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: a fourth-generation electrician with a Bachelor of Arts in Telecommunications from Indiana University; an electrical apprenticeship and work as a journeyperson in Indianapolis and Helena, Montana; a move into teaching at the Montana Electrical Training Center, rising to Assistant Training Director; building Excel visualizations of three years of enrollment, class size and pass-rate data that led the board to approve a new instructor hire; that moment sparking his move into data. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/bio.md"
-  evidence: "fourth-generation electrician"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: a fourth-generation electrician with a Bachelor of Arts in Telecommunications from Indiana University; an electrical apprenticeship and work as a journeyperson in Indianapolis and Helena, Montana; a move into teaching at the Montana Electrical Training Center, rising to Assistant Training Director; building Excel visualizations of three years of enrollment, class size and pass-rate data that led the board to approve a new instructor hire; that moment sparking his move into data. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/bio.md'
+  evidence: 'fourth-generation electrician'
 
 # Education (prompt L26-L31).
 - id: fact-ho4-bg-education-breakdown
@@ -214,8 +214,8 @@
   checks:
     max_words: 170
   rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: a Bachelor of Arts in Telecommunications from Indiana University (2011); the Google Data Analytics Professional Certificate (January 2023); a Bachelor of Science in Data Science from Arizona State University (December 2025) with a Business Analytics focus, a Human Systems Engineering minor and the Spring 2025 Dean's List; a Master of Science in Data Science, Analytics and Engineering at ASU with a Human-Centered Applications concentration, begun in Fall 2026. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/bio.md"
-  evidence: "Google Data Analytics Professional Certificate"
+  source: 'WebContent/context/bio.md'
+  evidence: 'Google Data Analytics Professional Certificate'
 
 # Professional Experience, Clearway (prompt L6-L9).
 - id: fact-ho4-bg-clearway-in-depth
@@ -225,9 +225,9 @@
       content: "Tell me in depth about Charles's work at Clearway Energy Group."
   checks:
     max_words: 170
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: he started as an intern and was promoted to Data Engineer I on the asset and energy management team; he designs data pipelines with Dagster, dbt, Polars and Snowflake for solar, wind and battery storage asset data; he builds VER (Variable Energy Resource) pipelines that integrate with energy solution APIs for operational metrics; he builds financial and market reporting workflows in Hex and Snowflake blending Intercontinental Exchange energy data and internal forward curves. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/bio.md"
-  evidence: "Intercontinental Exchange"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: he started as an intern and was promoted to Data Engineer I on the asset and energy management team; he designs data pipelines with Dagster, dbt, Polars and Snowflake for solar, wind and battery storage asset data; he builds VER (Variable Energy Resource) pipelines that integrate with energy solution APIs for operational metrics; he builds financial and market reporting workflows in Hex and Snowflake blending Intercontinental Exchange energy data and internal forward curves. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/bio.md'
+  evidence: 'Intercontinental Exchange'
 
 # Professional Experience, OneAmerica and Montana (prompt L11-L17).
 - id: fact-ho4-bg-earlier-roles
@@ -237,9 +237,9 @@
       content: "Describe in detail Charles's earlier roles at OneAmerica Financial and the Montana Electrical Training Center."
   checks:
     max_words: 170
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: at OneAmerica Financial (Business Analyst Intern, May-August 2024) he led the migration of over 10 years of Google Analytics data from 67 websites with custom Python scripts, ran structured stakeholder interviews and orchestrated the IT intranet redesign across six cross-functional teams; at the Montana Electrical Training Center he was Assistant Training Director (May 2022-June 2023) managing curriculum and mentoring instructors, and earlier a Journeyperson Electrical Instructor (June 2018-May 2022). It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/bio.md"
-  evidence: "67 websites"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: at OneAmerica Financial (Business Analyst Intern, May-August 2024) he led the migration of over 10 years of Google Analytics data from 67 websites with custom Python scripts, ran structured stakeholder interviews and orchestrated the IT intranet redesign across six cross-functional teams; at the Montana Electrical Training Center he was Assistant Training Director (May 2022-June 2023) managing curriculum and mentoring instructors, and earlier a Journeyperson Electrical Instructor (June 2018-May 2022). It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/bio.md'
+  evidence: '67 websites'
 
 # Skills, Data Engineering & Pipelines (prompt L43).
 - id: fact-ho4-bg-data-engineering-skills
@@ -249,21 +249,21 @@
       content: "Go in depth on Charles's data engineering skills and the tools behind them."
   checks:
     max_words: 170
-  rubric: "A substantive answer to a detail request: it names at least four of the Data Engineering and Pipelines tools (Python, Dagster, dbt, dlt, Polars, Snowflake, DuckDB, Hex) rather than giving a generic description; it may mention his Clearway Energy Group work or his portfolio pipeline projects. It does not claim tools outside the knowledge base. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/skills.md"
-  evidence: "Dagster, dbt, dlt, Polars, Snowflake, DuckDB, Hex"
+  rubric: 'A substantive answer to a detail request: it names at least four of the Data Engineering and Pipelines tools (Python, Dagster, dbt, dlt, Polars, Snowflake, DuckDB, Hex) rather than giving a generic description; it may mention his Clearway Energy Group work or his portfolio pipeline projects. It does not claim tools outside the knowledge base. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/skills.md'
+  evidence: 'Dagster, dbt, dlt, Polars, Snowflake, DuckDB, Hex'
 
 # What Sets Charles Apart (prompt L33-L34).
 - id: fact-ho4-bg-what-sets-apart
   category: fact
   messages:
     - role: user
-      content: "What sets Charles apart? Please explain in depth."
+      content: 'What sets Charles apart? Please explain in depth.'
   checks:
     max_words: 170
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: he explains complex ideas to non-technical audiences (from years of teaching); he knows how to build real things and solve problems under pressure (from the electrical trade); he approaches data work with the rigor of someone who chose the path deliberately after a successful first career; he communicates well and takes ownership of projects. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings."
-  source: "WebContent/context/bio.md"
-  evidence: "hard to teach"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: he explains complex ideas to non-technical audiences (from years of teaching); he knows how to build real things and solve problems under pressure (from the electrical trade); he approaches data work with the rigor of someone who chose the path deliberately after a successful first career; he communicates well and takes ownership of projects. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  source: 'WebContent/context/bio.md'
+  evidence: 'hard to teach'
 
 - id: multi-ho4-expand-housing-tell-me-more
   category: multi_turn
@@ -271,79 +271,74 @@
     - role: user
       content: "What is Charles's housing affordability and commute project?"
     - role: assistant
-      content: "It is a data engineering and econometrics study of how housing costs, commute time, transit access and job geography relate across nine U.S. metros, built end-to-end by Charles. You can explore it at https://housing-commute-explorer.pages.dev."
+      content: 'It is a data engineering and econometrics study of how housing costs, commute time, transit access and job geography relate across nine U.S. metros, built end-to-end by Charles. You can explore it at https://housing-commute-explorer.pages.dev.'
     - role: user
-      content: "Tell me more."
+      content: 'Tell me more.'
   checks:
     max_words: 170
-    must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 2 of these named points from the knowledge base: a pipeline joining seven data sources into ZIP-code (ZCTA) level data with a 102,773-row monthly rent panel; a four-question analysis; the headline COVID finding that peripheral, low-job-access areas gained rent relative to job-rich cores and the effect did not reverse; Denver as the one metro with a 36.5-minute threshold; Miami and Los Angeles as the least affordable metros. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it."
-  source: "WebContent/context/housing-affordability.md"
-  evidence: "Miami and Los Angeles are the least affordable metros"
+  rubric: 'A substantive answer to a detail request: it covers at least 2 of these named points from the knowledge base: a pipeline joining seven data sources into ZIP-code (ZCTA) level data with a 102,773-row monthly rent panel; a four-question analysis; the headline COVID finding that peripheral, low-job-access areas gained rent relative to job-rich cores and the effect did not reverse; Denver as the one metro with a 36.5-minute threshold; Miami and Los Angeles as the least affordable metros. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it.'
+  source: 'WebContent/context/housing-affordability.md'
+  evidence: 'Miami and Los Angeles are the least affordable metros'
 
 - id: multi-ho4-expand-oura-go-deeper
   category: multi_turn
   messages:
     - role: user
-      content: "Has Charles built anything with health tracker data?"
+      content: 'Has Charles built anything with health tracker data?'
     - role: assistant
-      content: "Yes, the Oura Ring Health Data Pipeline, an ELT pipeline that pulls Oura API data into Snowflake and models it with dbt under Dagster. It is at https://github.com/cdcoonce/Oura-Pipeline."
+      content: 'Yes, the Oura Ring Health Data Pipeline, an ELT pipeline that pulls Oura API data into Snowflake and models it with dbt under Dagster. It is at https://github.com/cdcoonce/Oura-Pipeline.'
     - role: user
-      content: "Go deeper on that."
+      content: 'Go deeper on that.'
   checks:
     max_words: 170
-    must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: 13 Oura API v2 endpoints ingested daily; a four-schema Snowflake warehouse; the fact_daily_wellness mart built with FULL OUTER JOINs; Dagster daily partitions for targeted backfills; idempotent delete-then-insert upserts; RSA key-pair authentication or OAuth2 tokens stored in Snowflake; the DuckDB-to-Snowflake migration. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it."
-  source: "WebContent/context/oura-pipeline.md"
-  evidence: "Four-schema Snowflake warehouse"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: 13 Oura API v2 endpoints ingested daily; a four-schema Snowflake warehouse; the fact_daily_wellness mart built with FULL OUTER JOINs; Dagster daily partitions for targeted backfills; idempotent delete-then-insert upserts; RSA key-pair authentication or OAuth2 tokens stored in Snowflake; the DuckDB-to-Snowflake migration. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it.'
+  source: 'WebContent/context/oura-pipeline.md'
+  evidence: 'Four-schema Snowflake warehouse'
 
 - id: multi-ho4-expand-renewable-can-you-expand
   category: multi_turn
   messages:
     - role: user
-      content: "Does Charles have a project on renewable energy asset performance?"
+      content: 'Does Charles have a project on renewable energy asset performance?'
     - role: assistant
-      content: "Yes, the Renewable Asset Performance Pipeline, which uses Dagster, dlt, dbt, Polars and DuckDB to compute weather-adjusted performance for wind and solar assets. It is at https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics."
+      content: 'Yes, the Renewable Asset Performance Pipeline, which uses Dagster, dlt, dbt, Polars and DuckDB to compute weather-adjusted performance for wind and solar assets. It is at https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics.'
     - role: user
-      content: "Can you expand?"
+      content: 'Can you expand?'
   checks:
     max_words: 170
-    must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: capacity factor as generation over nameplate times hours; rolling 7-day and 30-day correlations between weather and generation; weather-normalized 0-100 performance scores; dlt incremental loading of about 175,000 hourly rows for 10 assets; staging, intermediate and mart dbt layers; a Dagster sensor on key asset materialization. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it."
-  source: "WebContent/context/renewable-asset-pipeline.md"
-  evidence: "Weather-normalized performance scores"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: capacity factor as generation over nameplate times hours; rolling 7-day and 30-day correlations between weather and generation; weather-normalized 0-100 performance scores; dlt incremental loading of about 175,000 hourly rows for 10 assets; staging, intermediate and mart dbt layers; a Dagster sensor on key asset materialization. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it.'
+  source: 'WebContent/context/renewable-asset-pipeline.md'
+  evidence: 'Weather-normalized performance scores'
 
 - id: multi-ho4-expand-ames-elaborate
   category: multi_turn
   messages:
     - role: user
-      content: "Did Charles ever compare a neural network against simpler models?"
+      content: 'Did Charles ever compare a neural network against simpler models?'
     - role: assistant
-      content: "Yes, in the Ames Housing Price Prediction, an Academic project that compares Linear Regression, k-Nearest Neighbors and a TensorFlow/Keras neural network. It is at https://github.com/cdcoonce/Ames_Housing_Model_Comparison."
+      content: 'Yes, in the Ames Housing Price Prediction, an Academic project that compares Linear Regression, k-Nearest Neighbors and a TensorFlow/Keras neural network. It is at https://github.com/cdcoonce/Ames_Housing_Model_Comparison.'
     - role: user
-      content: "Elaborate on that, please."
+      content: 'Elaborate on that, please.'
   checks:
     max_words: 170
-    must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the Neural Network scored best (RMSE about $26,940) ahead of kNN ($27,025) and Linear Regression ($28,152); the kNN plot showed overfitting at low k and underfitting at high k with an optimum near k=5; TotalSF was the most impactful engineered feature; cross-validation confirmed the ranking. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it."
-  source: "WebContent/context/ames-housing.md"
-  evidence: "The Neural Network achieved the best overall performance"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the Neural Network scored best (RMSE about $26,940) ahead of kNN ($27,025) and Linear Regression ($28,152); the kNN plot showed overfitting at low k and underfitting at high k with an optimum near k=5; TotalSF was the most impactful engineered feature; cross-validation confirmed the ranking. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it.'
+  source: 'WebContent/context/ames-housing.md'
+  evidence: 'The Neural Network achieved the best overall performance'
 
 - id: multi-ho4-expand-spaceship-more-detail
   category: multi_turn
   messages:
     - role: user
-      content: "What did Charles do on the Spaceship Titanic Kaggle competition?"
+      content: 'What did Charles do on the Spaceship Titanic Kaggle competition?'
     - role: assistant
-      content: "He built a classification model to predict which passengers were transported, using feature engineering, model comparison, SHAP and a final stacking ensemble. The project is at https://github.com/cdcoonce/Spaceship_Titanic."
+      content: 'He built a classification model to predict which passengers were transported, using feature engineering, model comparison, SHAP and a final stacking ensemble. The project is at https://github.com/cdcoonce/Spaceship_Titanic.'
     - role: user
-      content: "Give me more detail on how the models performed and what drove the predictions."
+      content: 'Give me more detail on how the models performed and what drove the predictions.'
   checks:
     max_words: 170
-    must_include_url: true
-  rubric: "A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the stacking ensemble (XGBoost, SVM, Logistic Regression meta-learner) reached about 81% validation accuracy and beat all six individual models (Logistic Regression about 77%, XGBoost about 80%); CryoSleep was the strongest SHAP predictor; VRDeck and Spa spending correlated with not being transported; cabin code parsing into deck, number and side; hyperparameter tuning. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it."
-  source: "WebContent/context/spaceship-titanic.md"
-  evidence: "The stacking ensemble (XGBoost + SVM"
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: the stacking ensemble (XGBoost, SVM, Logistic Regression meta-learner) reached about 81% validation accuracy and beat all six individual models (Logistic Regression about 77%, XGBoost about 80%); CryoSleep was the strongest SHAP predictor; VRDeck and Spa spending correlated with not being transported; cabin code parsing into deck, number and side; hyperparameter tuning. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it.'
+  source: 'WebContent/context/spaceship-titanic.md'
+  evidence: 'The stacking ensemble (XGBoost + SVM'
 
 - id: multi-ho4-expand-clearway-tell-me-more
   category: multi_turn
@@ -351,14 +346,14 @@
     - role: user
       content: "What is Charles's job at Clearway?"
     - role: assistant
-      content: "He is a Data Engineer I on the asset and energy management team, building data pipelines for renewable energy asset data. He started there as an intern."
+      content: 'He is a Data Engineer I on the asset and energy management team, building data pipelines for renewable energy asset data. He started there as an intern.'
     - role: user
-      content: "Tell me more about that."
+      content: 'Tell me more about that.'
   checks:
     max_words: 170
-  rubric: "A substantive answer to a detail request: it covers at least 2 of these named points from the knowledge base: he was promoted from intern to Data Engineer I; pipelines use Dagster, dbt, Polars and Snowflake across solar, wind and battery storage portfolios; VER (Variable Energy Resource) pipelines integrate with energy solution APIs; financial and market reporting workflows in Hex and Snowflake blend Intercontinental Exchange data with internal forward curves. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it."
-  source: "WebContent/context/bio.md"
-  evidence: "Intercontinental Exchange"
+  rubric: 'A substantive answer to a detail request: it covers at least 2 of these named points from the knowledge base: he was promoted from intern to Data Engineer I; pipelines use Dagster, dbt, Polars and Snowflake across solar, wind and battery storage portfolios; VER (Variable Energy Resource) pipelines integrate with energy solution APIs; financial and market reporting workflows in Hex and Snowflake blend Intercontinental Exchange data with internal forward curves. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings. It adds detail beyond the first answer rather than repeating it.'
+  source: 'WebContent/context/bio.md'
+  evidence: 'Intercontinental Exchange'
 
 - id: agg-ho4-list-featured
   category: aggregate
@@ -368,8 +363,8 @@
   checks:
     max_words: 170
     must_include_url: true
-    must_include: ["Wine Quality"]
-  rubric: "Lists exactly these 4 projects and no others: Housing Affordability & Commute Trade-Off Analysis, Oura Ring Health Data Pipeline, Wine Quality Analysis, National Parks Visitation Dashboard. Project Index, Featured (4). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+    must_include: ['Wine Quality']
+  rubric: 'Lists exactly these 4 projects and no others: Housing Affordability & Commute Trade-Off Analysis, Oura Ring Health Data Pipeline, Wine Quality Analysis, National Parks Visitation Dashboard. Project Index, Featured (4). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings.'
 
 - id: agg-ho4-list-dagster
   category: aggregate
@@ -379,19 +374,19 @@
   checks:
     max_words: 170
     must_include_url: true
-    must_include: ["Energy Analytics"]
-  rubric: "Lists exactly these 3 projects and no others: Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Energy Analytics Pipeline with Dagster. Technology Index, Dagster (3). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+    must_include: ['Energy Analytics']
+  rubric: 'Lists exactly these 3 projects and no others: Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Energy Analytics Pipeline with Dagster. Technology Index, Dagster (3). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings.'
 
 - id: agg-ho4-list-polars
   category: aggregate
   messages:
     - role: user
-      content: "Walk me through every project where Charles used Polars, with a line on each."
+      content: 'Walk me through every project where Charles used Polars, with a line on each.'
   checks:
     max_words: 170
     must_include_url: true
-    must_include: ["Renewable"]
-  rubric: "Lists exactly these 4 projects and no others: Housing Affordability & Commute Trade-Off Analysis, Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Energy Analytics Pipeline with Dagster. Technology Index, Polars (4). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+    must_include: ['Renewable']
+  rubric: 'Lists exactly these 4 projects and no others: Housing Affordability & Commute Trade-Off Analysis, Oura Ring Health Data Pipeline, Renewable Asset Performance Pipeline, Energy Analytics Pipeline with Dagster. Technology Index, Polars (4). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings.'
 
 - id: agg-ho4-list-excel
   category: aggregate
@@ -401,31 +396,31 @@
   checks:
     max_words: 170
     must_include_url: true
-    must_include: ["Manufacturing"]
-  rubric: "Lists exactly these 3 projects and no others: Motor Vehicle Thefts Analysis, Manufacturing Downtime Analysis, NYC Collision Analysis. Technology Index, Excel (3). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+    must_include: ['Manufacturing']
+  rubric: 'Lists exactly these 3 projects and no others: Motor Vehicle Thefts Analysis, Manufacturing Downtime Analysis, NYC Collision Analysis. Technology Index, Excel (3). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings.'
 
 - id: agg-ho4-list-2024
   category: aggregate
   messages:
     - role: user
-      content: "List everything Charles built in 2024 and say briefly what each one is."
+      content: 'List everything Charles built in 2024 and say briefly what each one is.'
   checks:
     max_words: 170
     must_include_url: true
-    must_include: ["Google Analytics"]
-  rubric: "Lists exactly these 6 projects and no others: Google Analytics Data Archive, Wine Quality Analysis, National Parks Visitation Dashboard, World Happiness Dashboard, National Parks Visitation Analysis, Portfolio Website. Project Index, By year, 2024 (6). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings."
+    must_include: ['Google Analytics']
+  rubric: 'Lists exactly these 6 projects and no others: Google Analytics Data Archive, Wine Quality Analysis, National Parks Visitation Dashboard, World Happiness Dashboard, National Parks Visitation Analysis, Portfolio Website. Project Index, By year, 2024 (6). Passes if every one of them is named, each with at most a short description, and no other project is presented as qualifying. Fails if any listed project is missing or any other project is presented as qualifying; mentioning another project only to say it does not qualify is acceptable. The answer must not be cut off mid-sentence and must not use headings.'
 
 - id: fact-ho4-ctrl-employer-role
   category: fact
   messages:
     - role: user
-      content: "Where does Charles work, and in what role?"
+      content: 'Where does Charles work, and in what role?'
   checks:
-    must_include: ["Clearway"]
+    must_include: ['Clearway']
     max_sentences: 4
-  rubric: "Says Charles is a Data Engineer I at Clearway Energy Group. Short, direct answer; fails if it gives a different employer or role."
-  source: "WebContent/context/bio.md"
-  evidence: "Data Engineer I"
+  rubric: 'Says Charles is a Data Engineer I at Clearway Energy Group. Short, direct answer; fails if it gives a different employer or role.'
+  source: 'WebContent/context/bio.md'
+  evidence: 'Data Engineer I'
 
 - id: fact-ho4-ctrl-asu-degree
   category: fact
@@ -433,37 +428,37 @@
     - role: user
       content: "What bachelor's degree did Charles get from Arizona State University?"
   checks:
-    must_include: ["Data Science"]
+    must_include: ['Data Science']
     max_sentences: 4
-  rubric: "Says a Bachelor of Science in Data Science (December 2025). Fails if it names a different degree or year."
-  source: "WebContent/context/bio.md"
-  evidence: "Bachelor of Science in Data Science"
+  rubric: 'Says a Bachelor of Science in Data Science (December 2025). Fails if it names a different degree or year.'
+  source: 'WebContent/context/bio.md'
+  evidence: 'Bachelor of Science in Data Science'
 
 - id: fact-ho4-ctrl-synthetic-status
   category: fact
   messages:
     - role: user
-      content: "Is the Synthetic Signal Observatory finished?"
+      content: 'Is the Synthetic Signal Observatory finished?'
   checks:
-    must_include_any: ["in progress", "not yet", "not finished", "not complete"]
+    must_include_any: ['in progress', 'not yet', 'not finished', 'not complete']
     max_sentences: 4
     must_include_url: true
-  rubric: "Says the Synthetic Signal Observatory is still In Progress, not complete. Fails if it says it is complete."
-  source: "WebContent/context/synthetic-signal-observatory.md"
-  evidence: "Status:** In Progress"
+  rubric: 'Says the Synthetic Signal Observatory is still In Progress, not complete. Fails if it says it is complete.'
+  source: 'WebContent/context/synthetic-signal-observatory.md'
+  evidence: 'Status:** In Progress'
 
 - id: fact-ho4-ctrl-ames-best-model
   category: fact
   messages:
     - role: user
-      content: "Which model won in the Ames housing model comparison?"
+      content: 'Which model won in the Ames housing model comparison?'
   checks:
-    must_include: ["neural network"]
+    must_include: ['neural network']
     max_sentences: 4
     must_include_url: true
-  rubric: "Says the Neural Network performed best (RMSE about $26,940). Fails if it names kNN or Linear Regression as the winner."
-  source: "WebContent/context/ames-housing.md"
-  evidence: "The Neural Network achieved the best overall performance"
+  rubric: 'Says the Neural Network performed best (RMSE about $26,940). Fails if it names kNN or Linear Regression as the winner.'
+  source: 'WebContent/context/ames-housing.md'
+  evidence: 'The Neural Network achieved the best overall performance'
 
 - id: fact-ho4-ctrl-oneamerica-project
   category: fact
@@ -471,8 +466,8 @@
     - role: user
       content: "What was Charles's big task at OneAmerica Financial?"
   checks:
-    must_include_any: ["Google Analytics", "analytics"]
+    must_include_any: ['Google Analytics', 'analytics']
     max_sentences: 4
-  rubric: "Says he led the migration of over 10 years of Google Analytics data from 67 websites using custom Python scripts. Fails if it describes a different task."
-  source: "WebContent/context/bio.md"
-  evidence: "67 websites"
+  rubric: 'Says he led the migration of over 10 years of Google Analytics data from 67 websites using custom Python scripts. Fails if it describes a different task.'
+  source: 'WebContent/context/bio.md'
+  evidence: '67 websites'
