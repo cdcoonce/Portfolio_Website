@@ -369,3 +369,207 @@ class TestHandlerWithAgent:
         result = handler_with_agent(event, None, agent)
         assert result["statusCode"] == 500
         assert "Internal server error" in json.loads(result["body"])["error"]
+
+
+def _proj(title: str, technologies) -> dict:
+    project: dict = {"title": title}
+    if technologies is not None:
+        project["technologies"] = technologies
+    return project
+
+
+def _real_projects() -> list[dict]:
+    from lambda_function import load_knowledge_base
+    return load_knowledge_base()["projects"]
+
+
+def _real_index() -> dict[str, list[str]]:
+    from lambda_function import build_technology_index, load_knowledge_base
+    kb = load_knowledge_base()
+    return build_technology_index(kb["projects"], tool_vocabulary(kb))
+
+
+def tool_vocabulary(kb: dict) -> list[str]:
+    from lambda_function import build_tool_vocabulary
+    return build_tool_vocabulary(kb)
+
+
+class TestBuildToolVocabulary:
+    def test_parenthetical_lists_split_into_bare_names(self):
+        from lambda_function import build_tool_vocabulary
+        kb = {"skills": [{"tools": ["SQL (MySQL", "DuckDB)", "R"]}]}
+        vocab = build_tool_vocabulary(kb)
+        assert vocab[:4] == ["SQL", "MySQL", "DuckDB", "R"]
+
+    def test_deduplicates_case_insensitively_keeping_first_spelling(self):
+        from lambda_function import build_tool_vocabulary
+        kb = {"skills": [{"tools": ["DuckDB)", "duckdb"]}, {"tools": ["Duckdb"]}]}
+        vocab = build_tool_vocabulary(kb)
+        assert [v for v in vocab if v.lower() == "duckdb"] == ["DuckDB"]
+
+    def test_includes_extra_index_tools(self):
+        from lambda_function import EXTRA_INDEX_TOOLS, build_tool_vocabulary
+        vocab = build_tool_vocabulary({"skills": []})
+        assert set(EXTRA_INDEX_TOOLS) <= set(vocab)
+
+
+class TestBuildTechnologyIndex:
+    def test_sql_does_not_match_postgresql_or_mysql(self):
+        from lambda_function import build_technology_index
+        projects = [
+            _proj("A", ["**Database:** PostgreSQL"]),
+            _proj("B", ["**Database:** MySQL"]),
+            _proj("C", ["**SQL:** CTEs"]),
+        ]
+        assert build_technology_index(projects, ["SQL"]) == {"SQL": ["C"]}
+
+    def test_r_matches_whole_token_only(self):
+        from lambda_function import build_technology_index
+        projects = [
+            _proj("Rank", ["**SQL:** RANK, Random Forest, R-squared"]),
+            _proj("Shiny", ["**Data processing:** R (dplyr, tidyr)"]),
+            _proj("Label", ["**R:** dplyr"]),
+        ]
+        assert build_technology_index(projects, ["R"]) == {"R": ["Shiny", "Label"]}
+
+    def test_short_names_are_case_sensitive(self):
+        from lambda_function import build_technology_index
+        projects = [_proj("A", ["**Stats:** regression"]), _proj("B", ["**Env:** UV"])]
+        assert build_technology_index(projects, ["R", "uv"]) == {}
+
+    def test_long_names_are_case_insensitive(self):
+        from lambda_function import build_technology_index
+        projects = [_proj("A", ["**Warehouse:** snowflake"])]
+        assert build_technology_index(projects, ["Snowflake"]) == {"Snowflake": ["A"]}
+
+    def test_neighbours_plus_hash_dash_underscore_dot_block_a_match(self):
+        from lambda_function import build_technology_index
+        projects = [_proj("A", ["**X:** C++, Dagster-cloud, my_dbt, .dbt, dbt.io"])]
+        assert build_technology_index(projects, ["dbt", "Dagster"]) == {}
+
+    def test_titles_keep_project_order_without_duplicates(self):
+        from lambda_function import build_technology_index
+        projects = [
+            _proj("Zed", ["**SQL:** a", "**Also:** SQL"]),
+            _proj("Alpha", ["**SQL:** c"]),
+        ]
+        assert build_technology_index(projects, ["SQL"]) == {"SQL": ["Zed", "Alpha"]}
+
+    def test_tools_with_no_project_are_omitted(self):
+        from lambda_function import build_technology_index
+        projects = [_proj("A", ["**SQL:** a"])]
+        assert build_technology_index(projects, ["SQL", "Tableau"]) == {"SQL": ["A"]}
+
+    def test_missing_or_empty_technologies(self):
+        from lambda_function import build_technology_index
+        projects = [_proj("A", None), _proj("B", []), _proj("C", ["**R:** dplyr"])]
+        assert build_technology_index(projects, ["R"]) == {"R": ["C"]}
+
+    def test_summary_text_is_not_searched(self):
+        from lambda_function import build_technology_index
+        project = {"title": "A", "summary": "Uses Tableau", "technologies": []}
+        assert build_technology_index([project], ["Tableau"]) == {}
+
+
+class TestTechnologyIndexInPrompt:
+    def _kb(self) -> dict:
+        from lambda_function import load_knowledge_base
+        kb = dict(load_knowledge_base())
+        kb["skills"] = [{"category": "c", "tools": ["Excel", "SQL", "apples"]}]
+        kb["projects"] = [
+            _proj("Beta", ["**Excel:** a"]),
+            _proj("Alpha", ["**excel:** b", "**SQL:** c"]),
+            _proj("Gamma", ["**Fruit:** apples"]),
+        ]
+        return kb
+
+    def test_section_sits_between_projects_and_testimonials(self):
+        from lambda_function import build_system_prompt
+        prompt = build_system_prompt()
+        projects = prompt.index("## Projects (")
+        index = prompt.index("## Technology Index")
+        testimonials = prompt.index("## Testimonials from Colleagues")
+        assert projects < index < testimonials
+
+    def test_section_has_explanatory_sentence(self):
+        from lambda_function import build_system_prompt
+        assert (
+            "## Technology Index\n"
+            "Each tool below lists every project whose Technologies line names it. "
+            "For a tool listed here, these are the only projects that use it.\n"
+        ) in build_system_prompt()
+
+    def test_lines_are_sorted_case_insensitively_with_counts(self):
+        from lambda_function import build_system_prompt
+        prompt = build_system_prompt(self._kb())
+        section = prompt.split("## Technology Index\n")[1].split("## Testimonials")[0]
+        lines = [ln for ln in section.splitlines() if ln.startswith("- ")]
+        assert lines == [
+            "- apples (1): Gamma",
+            "- Excel (2): Beta; Alpha",
+            "- SQL (1): Alpha",
+        ]
+
+
+class TestRealKnowledgeBaseIndex:
+    def test_excel(self):
+        assert sorted(_real_index()["Excel"]) == sorted([
+            "Motor Vehicle Thefts Analysis",
+            "Manufacturing Downtime Analysis",
+            "NYC Collision Analysis",
+        ])
+
+    def test_dagster(self):
+        assert sorted(_real_index()["Dagster"]) == sorted([
+            "Oura Ring Health Data Pipeline",
+            "Renewable Asset Performance Pipeline",
+            "Energy Analytics Pipeline with Dagster",
+        ])
+
+    def test_tableau(self):
+        assert _real_index()["Tableau"] == ["Global CO\u2082 Emissions Analysis"]
+
+    def test_r(self):
+        assert sorted(_real_index()["R"]) == sorted([
+            "National Parks Visitation Dashboard",
+            "World Happiness Dashboard",
+            "National Parks Visitation Analysis",
+        ])
+
+    def test_scikit_learn_includes_ml_projects(self):
+        titles = _real_index()["scikit-learn"]
+        for expected in (
+            "Ames Housing Price Prediction",
+            "Spaceship Titanic Classification",
+            "Wine Quality Analysis",
+        ):
+            assert expected in titles
+
+    def test_baby_names_only_under_sql(self):
+        under = [t for t, ps in _real_index().items() if "Baby Names Analysis" in ps]
+        assert under == ["SQL"]
+
+
+class TestInstructionWording:
+    def test_prompt_points_tool_questions_at_the_index(self):
+        from lambda_function import build_system_prompt
+        prompt = build_system_prompt()
+        assert "Technology Index above" in prompt
+        assert "When referencing a project, include its URL" in prompt
+        assert "at most 150 words, no headings" in prompt
+
+
+class TestIndexExcludedTools:
+    def test_python_is_not_indexed(self):
+        """Python is under-listed in Technologies lines, so the index omits it."""
+        from lambda_function import build_system_prompt, build_tool_vocabulary
+
+        vocab = build_tool_vocabulary(
+            {"skills": [{"tools": ["Python (pandas", "scipy)", "Dagster"]}]}
+        )
+        assert "Python" not in vocab
+        assert {"pandas", "scipy", "Dagster"} <= set(vocab)
+        index_section = build_system_prompt().split("## Technology Index")[1].split("## ")[0]
+        assert "- Python (" not in index_section
+        assert "- Polars (" in index_section
+

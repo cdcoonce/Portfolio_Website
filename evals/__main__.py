@@ -33,6 +33,11 @@ def _build_parser() -> argparse.ArgumentParser:
         choices=CONTROLS,
         help="run against a deliberately degraded system prompt (expected to score low)",
     )
+    parser.add_argument(
+        "--no-cache",
+        action="store_true",
+        help="disable prompt caching of the agent's system prompt (default: on)",
+    )
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
     parser.add_argument("--no-judge", action="store_true", help="deterministic checks only")
     parser.add_argument(
@@ -110,6 +115,7 @@ def main(
         use_judge=not args.no_judge,
         trials=args.trials,
         control=args.control,
+        prompt_caching=not args.no_cache,
     )
     path = write_results(run, results_dir)
     print(format_summary(run))

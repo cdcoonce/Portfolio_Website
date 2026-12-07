@@ -32,11 +32,13 @@ def base_url() -> None:
 
 
 def response(text: str, *, input_tokens: int = 100, output_tokens: int = 20,
-             stop_reason: str = "end_turn") -> SimpleNamespace:
+             stop_reason: str = "end_turn", **extra_usage) -> SimpleNamespace:
     return SimpleNamespace(
         content=[SimpleNamespace(type="text", text=text)],
         stop_reason=stop_reason,
-        usage=SimpleNamespace(input_tokens=input_tokens, output_tokens=output_tokens),
+        usage=SimpleNamespace(
+            input_tokens=input_tokens, output_tokens=output_tokens, **extra_usage
+        ),
     )
 
 
@@ -88,6 +90,12 @@ def evaluate(cases, agent=None, judge=None, **kwargs):
     )
 
 
+def system_text(call: dict) -> str:
+    """The system prompt text of an agent call, cached block list or plain string."""
+    system = call["system"]
+    return system if isinstance(system, str) else "".join(b["text"] for b in system)
+
+
 def only(run: dict) -> dict:
     (result,) = run["results"]
     return result
@@ -116,13 +124,118 @@ class TestRecordingClient:
         assert recorder.calls == []
 
 
+CACHE_BLOCK = {"type": "ephemeral"}
+
+
+class TestPromptCaching:
+    def create(self, client, *, enabled=True, system="SYSTEM TEXT", **extra):
+        recorder = RecordingClient(client, cache_system_prompt=enabled)
+        recorder.messages.create(
+            model="m", max_tokens=7, system=system, messages=[{"role": "user", "content": "q"}],
+            **extra,
+        )
+        return recorder, client.calls[0]
+
+    def test_string_system_becomes_cached_text_block_by_default(self):
+        inner = agent_saying()
+        recorder = RecordingClient(inner)
+        recorder.messages.create(model="m", max_tokens=7, system="SYSTEM TEXT", messages=[])
+        assert inner.calls[0]["system"] == [
+            {"type": "text", "text": "SYSTEM TEXT", "cache_control": CACHE_BLOCK}
+        ]
+
+    def test_disabled_passes_the_string_through(self):
+        _, call = self.create(agent_saying(), enabled=False)
+        assert call["system"] == "SYSTEM TEXT"
+
+    def test_non_string_system_passes_through_untouched(self):
+        blocks = [{"type": "text", "text": "already blocks"}]
+        _, call = self.create(agent_saying(), system=blocks)
+        assert call["system"] is blocks
+
+    def test_missing_system_adds_none(self):
+        inner = agent_saying()
+        RecordingClient(inner).messages.create(model="m", max_tokens=1, messages=[])
+        assert "system" not in inner.calls[0]
+
+    @pytest.mark.parametrize("enabled", [True, False])
+    def test_other_arguments_are_unchanged(self, enabled):
+        _, call = self.create(agent_saying(), enabled=enabled, temperature=0)
+        assert call["model"] == "m"
+        assert call["max_tokens"] == 7
+        assert call["messages"] == [{"role": "user", "content": "q"}]
+        assert call["temperature"] == 0
+
+    def test_text_is_read_as_before_with_caching_on(self):
+        recorder = RecordingClient(agent_saying("hello"))
+        result = recorder.messages.create(model="m", max_tokens=1, system="s", messages=[])
+        assert result.content[0].text == "hello"
+
+    def test_records_cache_tokens_per_call(self):
+        inner = FakeClient(lambda kw: response(
+            "x", cache_read_input_tokens=900, cache_creation_input_tokens=50))
+        recorder, _ = self.create(inner)
+        (record,) = recorder.calls
+        assert (record.cache_read_input_tokens, record.cache_creation_input_tokens) == (900, 50)
+
+    @pytest.mark.parametrize("usage", [
+        {},
+        {"cache_read_input_tokens": None, "cache_creation_input_tokens": None},
+    ])
+    def test_missing_or_none_cache_fields_count_as_zero(self, usage):
+        recorder, _ = self.create(FakeClient(lambda kw: response("x", **usage)))
+        (record,) = recorder.calls
+        assert (record.cache_read_input_tokens, record.cache_creation_input_tokens) == (0, 0)
+
+    def test_agent_receives_cached_system_in_a_run(self):
+        agent = agent_saying()
+        evaluate([make_case()], agent=agent)
+        system = agent.calls[0]["system"]
+        assert system[0]["cache_control"] == CACHE_BLOCK
+        assert isinstance(system[0]["text"], str)
+
+    def test_run_without_caching_sends_a_string(self):
+        agent = agent_saying()
+        run = evaluate([make_case()], agent=agent, prompt_caching=False)
+        assert isinstance(agent.calls[0]["system"], str)
+        assert run["prompt_caching"] is False
+
+    def test_result_records_and_run_sums_cache_tokens(self):
+        agent = FakeClient(lambda kw: response(
+            "Clearway", cache_read_input_tokens=400, cache_creation_input_tokens=30))
+        run = evaluate([make_case("off-topic-a"), make_case("off-topic-b")], agent=agent)
+        assert run["prompt_caching"] is True
+        assert only_first(run)["cache_read_input_tokens"] == 400
+        assert only_first(run)["cache_creation_input_tokens"] == 30
+        assert run["token_totals"]["cache_read_input_tokens"] == 800
+        assert run["token_totals"]["cache_creation_input_tokens"] == 60
+        assert run["token_totals"]["input_tokens"] == 200
+
+    def test_judge_call_is_not_cached(self):
+        judge = judge_saying()
+        evaluate([make_case(must_include=(), rubric="r")], judge=judge)
+        assert "cache_control" not in json.dumps(judge.calls[0])
+
+    def test_summary_header_and_tokens_line_show_cache(self):
+        agent = FakeClient(lambda kw: response(
+            "Clearway", cache_read_input_tokens=400, cache_creation_input_tokens=30))
+        on = format_summary(evaluate([make_case()], agent=agent))
+        off = format_summary(evaluate([make_case()], prompt_caching=False))
+        assert "cache=on" in on and "cache=off" in off
+        assert "tokens: agent in=100 cache_read=400 cache_write=30 out=20; judge in=0 out=0" in on
+
+
+def only_first(run: dict) -> dict:
+    return run["results"][0]
+
+
 class TestProductionPath:
     def test_agent_gets_production_prompt_model_and_messages(self):
         lambda_function = load_lambda_function()
         agent = agent_saying()
         evaluate([make_case()], agent=agent)
         (call,) = agent.calls
-        assert call["system"] == lambda_function.build_system_prompt(
+        assert system_text(call) == lambda_function.build_system_prompt(
             lambda_function.load_knowledge_base()
         )
         assert call["model"] == lambda_function.MODEL_ID
@@ -272,7 +385,7 @@ class TestControls:
         title = lambda_function.load_knowledge_base()["projects"][0]["title"]
         agent = agent_saying()
         run = evaluate([make_case()], agent=agent, control="no-kb")
-        system = agent.calls[0]["system"]
+        system = system_text(agent.calls[0])
         assert title not in system
         assert "## Instructions" in system
         assert run["control"] == "no-kb"
@@ -282,14 +395,14 @@ class TestControls:
         normal = lambda_function.build_system_prompt(lambda_function.load_knowledge_base())
         agent = agent_saying()
         evaluate([make_case()], agent=agent, control="no-kb")
-        assert agent.calls[0]["system"].endswith(normal[normal.index("## Instructions"):])
+        assert system_text(agent.calls[0]).endswith(normal[normal.index("## Instructions"):])
 
     def test_no_instructions_keeps_knowledge_but_drops_instructions(self):
         lambda_function = load_lambda_function()
         title = lambda_function.load_knowledge_base()["projects"][0]["title"]
         agent = agent_saying()
         run = evaluate([make_case()], agent=agent, control="no-instructions")
-        system = agent.calls[0]["system"]
+        system = system_text(agent.calls[0])
         assert title in system
         assert "## Instructions" not in system
         assert "2-3 sentences" not in system
@@ -589,6 +702,22 @@ class TestCli:
         )
         judge_calls = [c for c in factory.client.calls if "output_config" in c]
         assert judge_calls and judge_calls[0]["model"] == "my-judge"
+
+    def test_caching_is_on_by_default_and_named_in_the_summary(self, dataset_path, tmp_path, capsys):
+        _, factory = run_cli(["--case", "off-topic-weather", "--no-judge"], dataset_path, tmp_path)
+        assert isinstance(factory.client.calls[0]["system"], list)
+        assert "cache=on" in capsys.readouterr().out
+        (result_file,) = (tmp_path / "results").glob("*.json")
+        assert json.loads(result_file.read_text())["prompt_caching"] is True
+
+    def test_no_cache_flag_reaches_the_wrapper(self, dataset_path, tmp_path, capsys):
+        _, factory = run_cli(
+            ["--case", "off-topic-weather", "--no-judge", "--no-cache"], dataset_path, tmp_path
+        )
+        assert isinstance(factory.client.calls[0]["system"], str)
+        assert "cache=off" in capsys.readouterr().out
+        (result_file,) = (tmp_path / "results").glob("*.json")
+        assert json.loads(result_file.read_text())["prompt_caching"] is False
 
     def test_no_judge_flag_skips_judge_calls(self, dataset_path, tmp_path):
         _, factory = run_cli(["--no-judge"], dataset_path, tmp_path)
