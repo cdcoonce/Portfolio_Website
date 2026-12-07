@@ -21,6 +21,7 @@ logger = logging.getLogger()
 logger.setLevel(logging.INFO)
 
 import anthropic
+import httpx
 
 MAX_MESSAGE_LENGTH = 1000
 MAX_ASSISTANT_MESSAGE_LENGTH = 8_000
@@ -792,18 +793,41 @@ def length_cap_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
 
 LENGTH_CAP_WORDS = 150
 LENGTH_CAP_STOP_REASON = "length_cap"
-_CLOSERS = "\"')\\]\u201d\u2019"
-_LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+\S", re.MULTILINE)
+_CLOSERS = "\"')\\]\u201d\u2019*_`"
+_LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+\u2022\u2013]|\d+[.)])[ \t]+\S", re.MULTILINE)
+_TABLE_ROW_RE = re.compile(r"^[ \t]*\|", re.MULTILINE)
+_URL_THEN_MORE_RE = re.compile(r"https?://[^\n]*\n\s*\S", re.IGNORECASE)
 _SENTENCE_END_RE = re.compile(r"[.!?][" + _CLOSERS + r"]*(?=\s+[A-Z])")
 _SPAN_END_RE = re.compile(r"[.!?][" + _CLOSERS + r"]*\Z")
 _INITIALS_RE = re.compile(r"(?:[A-Za-z]\.)+")
 _ABBREVIATIONS = frozenset({"vs.", "e.g.", "i.e.", "approx.", "dr.", "mr.", "mrs.", "ms.", "st."})
 _URL_RE = re.compile(r"https?://", re.IGNORECASE)
+_UNCLOSED_LINK_RES = (
+    re.compile(r"\[[^\]]*\Z"),  # [text with no ] yet
+    re.compile(r"\[[^\]]*\]\([^)]*\Z"),  # [text](target with no ) yet
+)
+# Title words too generic to identify a project (plus anything under 4 letters).
+_LINK_STOPWORDS = frozenset(
+    {
+        "analysis", "analytics", "project", "projects", "data", "pipeline", "dashboard",
+        "with", "using", "from", "that", "this", "their", "model", "models", "report",
+        "trade", "google",  # "trade-off" and the employer-side "Google Analytics" turn up in non-project answers
+    }
+)
 
 
 def is_list_shaped(text: str) -> bool:
-    """True when at least two lines start like a list item (bullet or number)."""
-    return len(_LIST_ITEM_RE.findall(text)) >= 2
+    """True when ``text`` looks like a list, in which case it is never cut.
+
+    Fails open (``MAX_TOKENS`` still bounds a list). Any of: one line starting
+    with a bullet (``-``, ``*``, ``+``, ``\u2022``, ``\u2013``) or a number
+    (``1.`` or ``1)``); one markdown table row (a line starting with ``|``); or
+    an http(s) URL followed later by a newline and more text (a list written as
+    one paragraph per item, each ending in its link).
+    """
+    return bool(
+        _LIST_ITEM_RE.search(text) or _TABLE_ROW_RE.search(text) or _URL_THEN_MORE_RE.search(text)
+    )
 
 
 def should_stop(text: str) -> bool:
@@ -818,16 +842,30 @@ def _ends_abbreviation(span: str, end: int) -> bool:
     return token.lower() in _ABBREVIATIONS or bool(_INITIALS_RE.fullmatch(token))
 
 
+def _unclosed_markup_start(text: str) -> int | None:
+    """Index where a markdown link, ``**`` pair or backtick span is left open, else None."""
+    starts = [m.start() for rx in _UNCLOSED_LINK_RES if (m := rx.search(text))]
+    if text.count("**") % 2:
+        starts.append(text.rindex("**"))
+    if text.count("`") % 2:
+        starts.append(text.rindex("`"))
+    return min(starts) if starts else None
+
+
 def trim_to_cap(text: str) -> str:
     """Keep at most ``LENGTH_CAP_WORDS`` words, ending on a sentence end.
 
     The cut is the last sentence end (``.``, ``!`` or ``?``, optionally
-    followed by a closing quote or bracket, then whitespace and an uppercase
-    letter, or the end of the kept span) in the second half of the span; not
-    after an abbreviation such as ``vs.`` or ``U.S.``, and never inside a
-    decimal or URL (no whitespace follows those periods). With none there, the
-    text is cut at a word boundary and ``…`` is appended. Whitespace inside the
-    kept text is preserved; trailing whitespace is stripped.
+    followed by closing quotes, brackets or markdown ``*``, ``_``, backtick,
+    then whitespace and an uppercase letter, or the end of the kept span) in the
+    second half of the span; not after an abbreviation such as ``vs.`` or
+    ``U.S.``, and never inside a decimal or URL (no whitespace follows those
+    periods). With none there, the text is cut at a word boundary and ``\u2026``
+    is appended. A cut that would leave a markdown link, ``**`` or backtick
+    open backs off to before the opener (then the same ellipsis rule applies).
+    Whitespace inside the kept text is preserved; trailing whitespace is stripped.
+    A capped answer is therefore at most ``LENGTH_CAP_WORDS`` words, plus the
+    link ``append_missing_link`` may add.
     """
     words = list(re.finditer(r"\S+", text))
     if len(words) <= LENGTH_CAP_WORDS:
@@ -837,41 +875,80 @@ def trim_to_cap(text: str) -> str:
     tail = _SPAN_END_RE.search(span)
     if tail:
         ends.append(tail.end())
+    kept, at_sentence_end = span.rstrip(), False
     for end in sorted(ends, reverse=True):
         if end * 2 < len(span):
             break
         if not _ends_abbreviation(span, end):
-            return span[:end].rstrip()
-    kept = span.rstrip()
+            kept, at_sentence_end = span[:end].rstrip(), True
+            break
+    start = _unclosed_markup_start(kept)
+    while start is not None:
+        backed = kept[:start].rstrip()
+        if not backed:
+            break
+        kept, at_sentence_end = backed, bool(_SPAN_END_RE.search(backed))
+        start = _unclosed_markup_start(kept)
+    if at_sentence_end:
+        return kept
     last = re.search(r"\S+\Z", kept)
     if last and _URL_RE.match(last.group()):
         kept = kept[: last.start()].rstrip()
-    return kept.rstrip(",;:") + "…"
+    return kept.rstrip(",;:") + "\u2026"
 
 
-def append_missing_link(text: str, projects: list[dict]) -> str:
-    """Append the URL of the project named earliest in ``text`` when it has no link.
+def _link_tokens(text: str) -> list[str]:
+    """Lowercase alphanumeric words of ``text``, with ``&`` read as ``and``."""
+    return re.findall(r"[^\W_]+", text.lower().replace("&", " and "))
 
-    Titles match case-insensitively; at the same position the longest title
-    wins. Text that already contains an http(s) URL, or names no project,
-    comes back unchanged.
+
+def append_missing_link(text: str, projects: list[dict], user_message: str = "") -> str:
+    """Append a project's URL to ``text`` when it has none and one clearly fits.
+
+    Only projects with an http(s) URL are considered. First, a project whose
+    title occurs in ``text`` as whole words (case-insensitive, ``&`` equals
+    ``and``, punctuation and spacing ignored); the earliest wins, then the
+    longest title. Otherwise the project sharing the most distinctive title
+    words (4+ letters, not generic like "analysis" or "data") with ``text`` plus
+    ``user_message``, if it strictly beats every other project. If neither
+    finds one, ``text`` is returned unchanged (a wrong link is worse than none),
+    as it is when ``text`` already contains an http(s) URL.
     """
     if _URL_RE.search(text):
         return text
-    lowered = text.lower()
+    candidates = [
+        (str(p.get("title", "")), str(p["url"]).strip())
+        for p in projects
+        if str(p.get("url") or "").strip().lower().startswith(("http://", "https://"))
+    ]
+    haystack = " " + " ".join(_link_tokens(text)) + " "
     best: tuple[int, int, str] | None = None
-    for project in projects:
-        title = str(project.get("title", "")).strip().lower()
-        url = project.get("url")
-        if not title or not url:
+    for title, url in candidates:
+        tokens = _link_tokens(title)
+        if not tokens:
             continue
-        position = lowered.find(title)
+        position = haystack.find(" " + " ".join(tokens) + " ")
         if position < 0:
             continue
-        candidate = (position, -len(title), str(url))
+        candidate = (position, -len(tokens), url)
         if best is None or candidate < best:
             best = candidate
-    return text if best is None else f"{text} {best[2]}"
+    if best is not None:
+        return f"{text} {best[2]}"
+    seen = set(_link_tokens(text)) | set(_link_tokens(user_message))
+    scored = sorted(
+        (
+            (
+                len({t for t in _link_tokens(title) if len(t) >= 4 and t not in _LINK_STOPWORDS} & seen),
+                url,
+            )
+            for title, url in candidates
+        ),
+        reverse=True,
+    )
+    if scored and scored[0][0] >= 1 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
+        return f"{text} {scored[0][1]}"
+    return text
 
 
 class ChatRequest:
@@ -1334,15 +1411,24 @@ class ChatAgent:
                             usage={name: _usage_count(usage, name) for name in _USAGE_FIELDS},
                         )
                 return stream.get_final_message()
-        except anthropic.APIError as exc:
+        except (anthropic.APIError, httpx.TransportError) as exc:
+            # A stream read mid-flight raises raw httpx errors (the SDK wraps only
+            # connection setup); map them as the create path's APIError is.
             raise ApiError(str(exc)) from exc
 
     def _capped_reply(
-        self, capped: "_CappedCall", totals: Mapping[str, int], model_calls: int = 1, **extra: Any
+        self,
+        capped: "_CappedCall",
+        request: ChatRequest,
+        totals: Mapping[str, int],
+        model_calls: int = 1,
+        **extra: Any,
     ) -> "ChatReply":
         """The final reply for an early-stopped call (no further model calls)."""
         return ChatReply(
-            text=append_missing_link(trim_to_cap(capped.text), self._projects),
+            text=append_missing_link(
+                trim_to_cap(capped.text), self._projects, request.messages[-1]["content"]
+            ),
             model=capped.model or self._model,
             stop_reason=LENGTH_CAP_STOP_REASON,
             input_tokens=totals["input_tokens"],
@@ -1375,6 +1461,13 @@ class ChatAgent:
         the cached prefix stays identical) but sets ``tool_choice`` to none, so
         the model must answer in text.
 
+        With ``length_cap_enabled`` the answer is capped at ``LENGTH_CAP_WORDS``
+        words plus at most one appended project link, so it can run a little
+        over the cap. The cap checks every model call, so a prose preamble over
+        the cap written before a tool call ends the turn and is returned as the
+        answer. On a capped turn ``output_tokens`` is the stream's
+        ``message_start`` placeholder, not a final count.
+
         Raises
         ------
         ApiError
@@ -1393,7 +1486,7 @@ class ChatAgent:
             }
         )
         if isinstance(response, _CappedCall):
-            return self._capped_reply(response, response.usage)
+            return self._capped_reply(response, request, response.usage)
 
         # Filter for TextBlock — future-proof against ToolUseBlock
         for block in response.content:
@@ -1437,6 +1530,7 @@ class ChatAgent:
                     totals[name] += response.usage[name]
                 return self._capped_reply(
                     response,
+                    request,
                     totals,
                     call_number + 1,
                     tool_calls=tuple(tool_calls),

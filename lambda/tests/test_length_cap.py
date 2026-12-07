@@ -42,10 +42,12 @@ class TestIsListShaped:
         [
             "- one\n- two",
             "* one\n* two",
-            "• one\n• two",
+            "\u2022 one\n\u2022 two",
             "1. one\n2. two",
             "1) one\n2) two",
             "Intro:\n  - one\n  - two\nend",
+            "+ one\n+ two",
+            "\u2013 one\n\u2013 two",
         ],
     )
     def test_two_item_lines_are_a_list(self, text):
@@ -54,17 +56,43 @@ class TestIsListShaped:
 
     @pytest.mark.parametrize(
         "text",
+        ["- only one bullet\nthen prose", "Intro\n1. first item", "+ one", "\u2013 one"],
+    )
+    def test_a_single_item_line_is_enough(self, text):
+        from lambda_function import is_list_shaped
+        assert is_list_shaped(text) is True
+
+    def test_a_markdown_table_row_is_a_list(self):
+        from lambda_function import is_list_shaped
+        assert is_list_shaped("Name | Year\n| A | 2020 |\nprose") is True
+
+    def test_item_per_paragraph_with_urls_is_a_list(self):
+        from lambda_function import is_list_shaped
+        text = "Alpha does things. https://a.example/x\n\nBeta does others. https://b.example/y"
+        assert is_list_shaped(text) is True
+
+    def test_a_url_in_the_last_line_only_is_not_a_list(self):
+        from lambda_function import is_list_shaped
+        assert is_list_shaped("Prose here.\nMore prose https://a.example/x") is False
+
+    @pytest.mark.parametrize(
+        "text",
         [
-            "- only one dash line\nthen prose",
             "He works well - really well - on pipelines.",
             "Plain prose.\nSecond line of prose.",
             "**Bold** start\n**Bold** again",
             "1.5 million rows\n2.5 million rows",
+            "Para one.\n\nPara two without any link.",
         ],
     )
     def test_prose_is_not_a_list(self, text):
         from lambda_function import is_list_shaped
         assert is_list_shaped(text) is False
+
+    def test_unbulleted_url_paragraph_list_is_not_cut(self):
+        from lambda_function import should_stop
+        text = "\n\n".join(f"Project {i} " + words(40) + f" https://x.example/{i}" for i in range(6))
+        assert len(text.split()) > 150 and should_stop(text) is False
 
 
 class TestShouldStop:
@@ -162,6 +190,63 @@ class TestTrimToCap:
             assert len(trim_to_cap(prose(n - n % 10)).split()) <= 150
 
 
+class TestTrimRules:
+    def test_a_sentence_end_in_the_first_half_is_not_used(self):
+        from lambda_function import trim_to_cap
+        text = "Early sentence. " + words(300, "Alpha")
+        out = trim_to_cap(text)
+        assert out.endswith("…") and not out.endswith("sentence.")
+
+    def test_a_capital_letter_must_follow_a_sentence_end(self):
+        from lambda_function import trim_to_cap
+        text = words(100) + " Done. then lowercase " + words(100)
+        out = trim_to_cap(text)
+        assert out.endswith("…") and "Done. then" in out
+
+    @pytest.mark.parametrize("closer", ['"', ")", "]", "\u201d", "\u2019", "**", "*", "_", "`"])
+    def test_closers_after_the_period_stay_with_the_sentence(self, closer):
+        from lambda_function import trim_to_cap
+        opener = closer if closer in ("**", "`") else ""
+        text = words(100) + " " + opener + "the end." + closer + " Next sentence " + words(100)
+        out = trim_to_cap(text)
+        assert out.endswith("the end." + closer)
+
+    def test_does_not_end_inside_an_unclosed_link(self):
+        from lambda_function import trim_to_cap
+        text = prose(100) + " See [My Project (" + words(2) + " " + prose(300)
+        out = trim_to_cap(text)
+        assert "[My" not in out and out.endswith("See…")
+
+    def test_does_not_end_inside_a_link_target(self):
+        from lambda_function import trim_to_cap
+        text = prose(90) + " See [My Project](https://example.com/very/long " + prose(300)
+        out = trim_to_cap(text)
+        assert "[My" not in out and out.endswith("See…")
+
+    def test_a_complete_link_is_kept(self):
+        from lambda_function import trim_to_cap
+        text = prose(90) + " See [My Project](https://example.com/p) now. Next " + words(300)
+        assert "[My Project](https://example.com/p)" in trim_to_cap(text)
+
+    def test_does_not_end_inside_unclosed_bold(self):
+        from lambda_function import trim_to_cap
+        text = prose(100) + " Then **bold start " + prose(300)
+        out = trim_to_cap(text)
+        assert "**" not in out and out.endswith("Then…")
+
+    def test_does_not_end_inside_an_unclosed_backtick(self):
+        from lambda_function import trim_to_cap
+        text = prose(100) + " Then `code start " + prose(300)
+        out = trim_to_cap(text)
+        assert "`" not in out and out.endswith("Then…")
+
+    def test_backing_off_applies_the_ellipsis_rule(self):
+        from lambda_function import trim_to_cap
+        text = words(100) + " **bold " + words(300)
+        out = trim_to_cap(text)
+        assert "**" not in out and out.endswith("…")
+
+
 class TestAppendMissingLink:
     def test_appended_when_missing_and_a_title_is_present(self):
         from lambda_function import append_missing_link
@@ -172,6 +257,23 @@ class TestAppendMissingLink:
         from lambda_function import append_missing_link
         assert append_missing_link("see portfolio website now", PROJECTS).endswith(
             " https://charleslikesdata.com")
+
+    def test_ampersand_matches_and(self):
+        from lambda_function import append_missing_link
+        projects = [{"title": "Sleep Deprivation & Cognitive Performance Analysis",
+                     "url": "https://x.example/sleep"}]
+        out = append_missing_link("Sleep Deprivation and Cognitive Performance Analysis shows it.",
+                                  projects)
+        assert out.endswith(" https://x.example/sleep")
+        out = append_missing_link("Sleep deprivation  &  cognitive performance, analysis", projects)
+        assert out.endswith(" https://x.example/sleep")
+
+    def test_ampersand_in_a_title_is_decided_by_the_exact_rule(self):
+        from lambda_function import append_missing_link
+        projects = [{"title": "Alpha Cognitive Study", "url": "https://x.example/a"},
+                    {"title": "Sleep & Cognitive Work", "url": "https://x.example/b"}]
+        out = append_missing_link("Sleep and Cognitive Work, then Alpha Cognitive Study.", projects)
+        assert out.endswith(" https://x.example/b")
 
     def test_not_appended_when_a_url_exists(self):
         from lambda_function import append_missing_link
@@ -188,9 +290,122 @@ class TestAppendMissingLink:
         out = append_missing_link("The Oura Ring Health Data Pipeline is great.", PROJECTS)
         assert out.endswith(" https://github.com/cdcoonce/Oura-Pipeline")
 
-    def test_unchanged_when_no_title(self):
+    def test_longest_title_wins_at_the_same_position_whatever_the_order(self):
+        from lambda_function import append_missing_link
+        for projects in (PROJECTS, list(reversed(PROJECTS))):
+            out = append_missing_link("Oura Ring Health Data Pipeline", projects)
+            assert out.endswith("Oura-Pipeline")
+
+    def test_longest_title_wins_a_tie_on_position(self):
+        from lambda_function import append_missing_link
+        projects = [{"title": "Oura", "url": "https://x.example/short"},
+                    {"title": "Oura Ring Health", "url": "https://x.example/long"}]
+        for order in (projects, projects[::-1]):
+            assert append_missing_link("Oura Ring Health stuff.", order).endswith("/long")
+
+    def test_unchanged_when_nothing_matches(self):
         from lambda_function import append_missing_link
         assert append_missing_link("Nothing relevant here.", PROJECTS) == "Nothing relevant here."
+
+    def test_whole_words_only(self):
+        from lambda_function import append_missing_link
+        projects = [{"title": "Report", "url": "https://x.example/r"}]
+        assert append_missing_link("A reportage piece.", projects) == "A reportage piece."
+        assert append_missing_link("The report is out.", projects).endswith("https://x.example/r")
+
+    @pytest.mark.parametrize("url", [None, "", "   ", "ftp://x.example", "/relative", "javascript:1"])
+    def test_projects_without_an_http_url_are_skipped(self, url):
+        from lambda_function import append_missing_link
+        projects = [{"title": "Portfolio Website", "url": url}]
+        assert append_missing_link("The Portfolio Website.", projects) == "The Portfolio Website."
+        assert append_missing_link("The Portfolio Website.", projects + [{"title": "x"}]) == (
+            "The Portfolio Website.")
+
+    def test_a_skipped_project_does_not_block_a_valid_one(self):
+        from lambda_function import append_missing_link
+        projects = [{"title": "Portfolio Website Long Title", "url": None},
+                    {"title": "Portfolio Website", "url": "https://ok.example"}]
+        assert append_missing_link("The Portfolio Website long title.", projects).endswith(
+            "https://ok.example")
+
+
+TOKEN_PROJECTS = [
+    {"title": "Ames Housing Price Prediction", "url": "https://github.com/x/Ames"},
+    {"title": "Spaceship Titanic Classification", "url": "https://github.com/x/Titanic"},
+    {"title": "Wine Quality Analysis", "url": "https://github.com/x/Wine"},
+    {"title": "NYC Collision Analysis", "url": "https://github.com/x/NYC"},
+]
+
+
+class TestAppendMissingLinkTokenOverlap:
+    def test_a_distinctive_word_from_the_answer_picks_the_project(self):
+        from lambda_function import append_missing_link
+        out = append_missing_link("Charles compared three regression models on Ames lots.",
+                                  TOKEN_PROJECTS)
+        assert out.endswith(" https://github.com/x/Ames")
+
+    def test_the_user_message_counts_too(self):
+        from lambda_function import append_missing_link
+        out = append_missing_link("He compared three models in depth.", TOKEN_PROJECTS,
+                                  "Tell me about the spaceship titanic work")
+        assert out.endswith(" https://github.com/x/Titanic")
+
+    def test_a_tie_appends_nothing(self):
+        from lambda_function import append_missing_link
+        text = "Both the wine and the collision work were studied."
+        assert append_missing_link(text, TOKEN_PROJECTS) == text
+
+    def test_higher_count_beats_the_runner_up(self):
+        from lambda_function import append_missing_link
+        out = append_missing_link("Spaceship rides, plus wine and the titanic tale.", TOKEN_PROJECTS)
+        assert out.endswith("/Titanic")
+
+    def test_generic_words_do_not_count(self):
+        from lambda_function import append_missing_link
+        text = "A data analysis project with a pipeline and a dashboard using models."
+        assert append_missing_link(text, TOKEN_PROJECTS) == text
+
+    def test_a_stopword_alone_never_picks_a_project(self):
+        from lambda_function import append_missing_link
+        projects = [{"title": "Wine Quality Analysis", "url": "https://x.example/w"},
+                    {"title": "Baby Names Trends", "url": "https://x.example/b"}]
+        text = "A careful analysis of the whole thing."
+        assert append_missing_link(text, projects) == text
+
+    @pytest.mark.parametrize("word", ["trade", "google"])
+    def test_words_that_turn_up_in_non_project_answers_do_not_count(self, word):
+        from lambda_function import append_missing_link
+        projects = [{"title": "Housing Commute Trade Off", "url": "https://x.example/h"},
+                    {"title": "Google Analytics Archive", "url": "https://x.example/g"}]
+        text = f"His {word} experience is broad."
+        assert append_missing_link(text, projects) == text
+
+    def test_short_tokens_do_not_count(self):
+        from lambda_function import append_missing_link
+        text = "NYC is big."
+        assert append_missing_link(text, TOKEN_PROJECTS) == text
+
+    def test_tokens_match_whole_words_only(self):
+        from lambda_function import append_missing_link
+        text = "Winery tours and collisionless physics."
+        assert append_missing_link(text, TOKEN_PROJECTS) == text
+
+    def test_a_url_in_the_text_blocks_it(self):
+        from lambda_function import append_missing_link
+        text = "Ames https://elsewhere.example"
+        assert append_missing_link(text, TOKEN_PROJECTS) == text
+
+    def test_exact_title_beats_token_overlap(self):
+        from lambda_function import append_missing_link
+        out = append_missing_link("Wine Quality Analysis, and Ames, Ames housing.", TOKEN_PROJECTS)
+        assert out.endswith("/Wine")
+
+    def test_tokens_from_a_project_without_a_url_are_ignored(self):
+        from lambda_function import append_missing_link
+        projects = [{"title": "Ames Housing Price Prediction", "url": None},
+                    {"title": "Wine Quality Analysis", "url": "https://github.com/x/Wine"}]
+        text = "Ames and wine."
+        assert append_missing_link(text, projects).endswith("/Wine")
 
 
 # ---------------------------------------------------------------- agent
@@ -312,6 +527,90 @@ class TestAgentCapOn:
 
         with pytest.raises(ApiError):
             _agent(Boom()).respond(_req())
+
+
+class TestAgentLinkUsesTheQuestion:
+    def test_the_latest_user_message_reaches_the_matcher(self):
+        from lambda_function import ChatAgent, ChatRequest
+        kb = {"projects": [{"title": "Spaceship Titanic Classification",
+                            "url": "https://github.com/x/Titanic"},
+                           {"title": "Wine Quality Analysis", "url": "https://github.com/x/Wine"}],
+              "skills": []}
+        client = StreamingFakeClient((chunked(prose(300)), text_response(prose(300))))
+        agent = ChatAgent(client=client, system_prompt="S", length_cap_enabled=True,
+                          knowledge_base=kb)
+        request = ChatRequest([{"role": "user", "content": "tell me about titanic"}])
+        assert agent.respond(request).text.endswith(" https://github.com/x/Titanic")
+
+
+class _RaisingStream:
+    """Yields one chunk, then raises ``exc`` while the stream is being read."""
+
+    def __init__(self, exc):
+        self.messages = self
+        self._exc = exc
+
+    def stream(self, **kwargs):
+        exc = self._exc
+
+        class Manager:
+            def __enter__(self_inner):
+                class S:
+                    def _gen(self_s):
+                        yield "Hello "
+                        raise exc
+
+                    @property
+                    def text_stream(self_s):
+                        return self_s._gen()
+
+                return S()
+
+            def __exit__(self_inner, *a):
+                return None
+
+        return Manager()
+
+
+class TestMidStreamTransportErrors:
+    def _error(self):
+        import httpx
+        return httpx.RemoteProtocolError("peer closed connection")
+
+    def test_agent_maps_it_to_api_error(self):
+        from lambda_function import ApiError
+        with pytest.raises(ApiError):
+            _agent(_RaisingStream(self._error())).respond(_req())
+
+    def test_agent_maps_it_in_the_tool_loop_too(self):
+        from lambda_function import ApiError
+        with pytest.raises(ApiError):
+            _agent(_RaisingStream(self._error()), tools_enabled=True).respond(_req())
+
+    def test_handler_answers_like_an_api_error(self):
+        import anthropic
+        import httpx
+        from lambda_function import ChatAgent, handler_with_agent
+
+        def run(client):
+            agent = ChatAgent(client=client, system_prompt="s", length_cap_enabled=True,
+                              knowledge_base={"projects": [], "skills": []})
+            event = {"requestContext": {"http": {"method": "POST"}},
+                     "body": json.dumps({"message": "hi"})}
+            return handler_with_agent(event, None, agent)
+
+        class Refusing:
+            def __init__(self):
+                self.messages = self
+
+            def stream(self, **kwargs):
+                raise anthropic.APIConnectionError(
+                    request=httpx.Request("POST", "https://x.invalid"))
+
+        reference = run(Refusing())
+        got = run(_RaisingStream(self._error()))
+        assert reference["statusCode"] == 502
+        assert (got["statusCode"], got["body"]) == (reference["statusCode"], reference["body"])
 
 
 class TestLengthCapSwitch:
