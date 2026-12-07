@@ -94,6 +94,13 @@ class _RecordingMessages:
             kwargs["system"] = [
                 {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
             ]
+        elif not self._cache_system_prompt and isinstance(system, list):
+            kwargs["system"] = [
+                {key: value for key, value in block.items() if key != "cache_control"}
+                if isinstance(block, dict)
+                else block
+                for block in system
+            ]
         started = time.perf_counter()
         response = self._inner.create(**kwargs)
         latency = time.perf_counter() - started
@@ -123,7 +130,10 @@ class RecordingClient:
     cache_system_prompt : bool
         When True (default), a plain-string ``system`` argument is sent as one
         text block marked ``cache_control: ephemeral`` so Anthropic prompt
-        caching applies. Any other ``system`` value is passed through as is.
+        caching applies; a list of blocks (what production sends) is passed
+        through as is. When False, a string is passed through and
+        ``cache_control`` is stripped from the blocks of a list (copies; the
+        caller's objects are not mutated), so the run uses no caching.
     """
 
     def __init__(self, client: Any, *, cache_system_prompt: bool = True) -> None:

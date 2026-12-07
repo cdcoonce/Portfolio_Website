@@ -19,6 +19,8 @@ import anthropic
 
 MAX_MESSAGE_LENGTH = 1000
 LOGGED_QUESTION_LENGTH = 1000
+# Default 5-minute TTL (no "ttl" key); the 1-hour option doubles the write cost.
+SYSTEM_CACHE_CONTROL = {"type": "ephemeral"}
 
 
 # --- Error hierarchy with HTTP status semantics ---
@@ -386,6 +388,9 @@ class ChatAgent:
         Model ID for the Anthropic API.
     max_tokens : int
         Maximum tokens in the response.
+    cache_system_prompt : bool
+        When True (default), the system prompt is sent as one text block
+        marked for Anthropic prompt caching; when False, as a plain string.
     """
 
     def __init__(
@@ -395,11 +400,25 @@ class ChatAgent:
         system_prompt: str,
         model: str = MODEL_ID,
         max_tokens: int = MAX_TOKENS,
+        cache_system_prompt: bool = True,
     ) -> None:
         self._client = client
         self._system_prompt = system_prompt
         self._model = model
         self._max_tokens = max_tokens
+        self._cache_system_prompt = cache_system_prompt
+
+    def _system_argument(self) -> str | list[dict[str, Any]]:
+        """Return the ``system`` argument: a cached block list or a plain string."""
+        if not self._cache_system_prompt:
+            return self._system_prompt
+        return [
+            {
+                "type": "text",
+                "text": self._system_prompt,
+                "cache_control": dict(SYSTEM_CACHE_CONTROL),
+            }
+        ]
 
     def respond(self, request: ChatRequest) -> "ChatReply":
         """Send messages to Claude, return the reply text with usage metadata.
@@ -426,7 +445,7 @@ class ChatAgent:
             response = self._client.messages.create(
                 model=self._model,
                 max_tokens=self._max_tokens,
-                system=self._system_prompt,
+                system=self._system_argument(),
                 messages=request.messages,
             )
         except anthropic.APIError as exc:
