@@ -2,20 +2,26 @@
 
 import hashlib
 import json
+import math
+import statistics
 import subprocess
 import sys
 import time
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from evals.dataset import CATEGORIES, REPO_ROOT, Case
 from evals.graders import grade_deterministic, judge_answer
+from evals.retrieval import SYSTEM_SPLIT_SENTINEL, ProjectIndex, build_rag_prompt
 
 KNOWLEDGE_BASE_PATH = REPO_ROOT / "lambda" / "knowledge_base.json"
 STATUSES = ("pass", "fail", "error", "skipped")
 CONTROLS: tuple[str, ...] = ("no-kb", "no-instructions")
+ARMS: tuple[str, ...] = ("stuffing", "rag", "rag-index")
+DEFAULT_ARM = "stuffing"
+DEFAULT_TOP_K = 4
 TRUNCATED_FAILURE = "answer truncated at max_tokens"
 _INSTRUCTIONS_HEADING = "## Instructions"
 # The smallest knowledge base ``build_system_prompt`` accepts: person needs
@@ -82,6 +88,16 @@ class CallRecord:
     cache_creation_input_tokens: int = 0
 
 
+def _split_candidate(system: Any) -> str | None:
+    """The text of a plain-string or single-block ``system``, else None."""
+    if isinstance(system, str):
+        return system
+    if isinstance(system, list) and len(system) == 1 and isinstance(system[0], dict):
+        text = system[0].get("text")
+        return text if isinstance(text, str) else None
+    return None
+
+
 class _RecordingMessages:
     def __init__(self, inner: Any, calls: list[CallRecord], cache_system_prompt: bool) -> None:
         self._inner = inner
@@ -90,7 +106,14 @@ class _RecordingMessages:
 
     def create(self, **kwargs: Any) -> Any:
         system = kwargs.get("system")
-        if self._cache_system_prompt and isinstance(system, str):
+        split_text = _split_candidate(system)
+        if split_text is not None and SYSTEM_SPLIT_SENTINEL in split_text:
+            prefix, _, suffix = split_text.partition(SYSTEM_SPLIT_SENTINEL)
+            first: dict[str, Any] = {"type": "text", "text": prefix}
+            if self._cache_system_prompt:
+                first["cache_control"] = {"type": "ephemeral"}
+            kwargs["system"] = [first, {"type": "text", "text": suffix}]
+        elif self._cache_system_prompt and isinstance(system, str):
             kwargs["system"] = [
                 {"type": "text", "text": system, "cache_control": {"type": "ephemeral"}}
             ]
@@ -131,7 +154,9 @@ class RecordingClient:
         When True (default), a plain-string ``system`` argument is sent as one
         text block marked ``cache_control: ephemeral`` so Anthropic prompt
         caching applies; a list of blocks (what production sends) is passed
-        through as is. When False, a string is passed through and
+        through as is. A system text containing ``SYSTEM_SPLIT_SENTINEL`` (the
+        RAG arms: stable prefix, sentinel, retrieved suffix) is sent as two
+        text blocks, ``cache_control`` on the first only (none when caching is off). When False, a string is passed through and
         ``cache_control`` is stripped from the blocks of a list (copies; the
         caller's objects are not mutated), so the run uses no caching.
     """
@@ -162,6 +187,40 @@ class CaseResult:
     judge_output_tokens: int = 0
     stop_reason: str | None = None
     latency_seconds: float = 0.0
+    arm: str = DEFAULT_ARM
+    top_k: int | None = None
+    retrieved_doc_ids: list[str] = field(default_factory=list)
+    agent_calls: int = 0
+
+
+@dataclass(frozen=True)
+class RagSetup:
+    """Everything ``run_case`` needs to run a case on a retrieval arm.
+
+    Parameters
+    ----------
+    arm : str
+        ``"rag"`` or ``"rag-index"``.
+    top_k : int
+        Projects retrieved per question.
+    index : ProjectIndex
+        BM25 index over the knowledge base's projects.
+    knowledge_base : dict
+        The knowledge base the prompts are built from.
+    make_agent : Callable[[str], Any]
+        Builds the production ``ChatAgent`` for one system string.
+    """
+
+    arm: str
+    top_k: int
+    index: ProjectIndex
+    knowledge_base: dict
+    make_agent: Callable[[str], Any]
+
+    @property
+    def include_index(self) -> bool:
+        """Whether the stable prefix keeps the Technology Index."""
+        return self.arm == "rag-index"
 
 
 def _describe(exc: BaseException) -> str:
@@ -171,7 +230,8 @@ def _describe(exc: BaseException) -> str:
 def run_case(
     case: Case,
     *,
-    agent: Any,
+    agent: Any = None,
+    rag: RagSetup | None = None,
     recorder: RecordingClient,
     lambda_module: Any,
     judge_client: Any,
@@ -182,9 +242,18 @@ def run_case(
     """Run one trial of a case and grade it.
 
     Any exception from the agent or the judge is recorded as status ``error``
-    so one bad case never stops a run.
+    so one bad case never stops a run. With ``rag`` set, the system prompt is
+    built per case from the retrieved projects and ``agent`` is ignored; the
+    request still goes through ``ChatRequest.from_body``.
     """
-    result = CaseResult(id=case.id, category=case.category, trial=trial, status="error")
+    result = CaseResult(
+        id=case.id,
+        category=case.category,
+        trial=trial,
+        status="error",
+        arm=rag.arm if rag else DEFAULT_ARM,
+        top_k=rag.top_k if rag else None,
+    )
     judged = use_judge and case.rubric is not None
     if not case.has_deterministic_checks and not judged:
         result.status = "skipped"
@@ -193,12 +262,26 @@ def run_case(
     calls_before = len(recorder.calls)
     try:
         body = json.dumps({"messages": list(case.messages)})
-        result.answer = agent.reply(lambda_module.ChatRequest.from_body(body))
+        request = lambda_module.ChatRequest.from_body(body)
+        case_agent = agent
+        if rag is not None:
+            result.retrieved_doc_ids = rag.index.top_ids(request.messages, rag.top_k)
+            prefix, suffix = build_rag_prompt(
+                lambda_module,
+                rag.knowledge_base,
+                request.messages,
+                top_k=rag.top_k,
+                include_index=rag.include_index,
+                index=rag.index,
+            )
+            case_agent = rag.make_agent(prefix + SYSTEM_SPLIT_SENTINEL + suffix)
+        result.answer = case_agent.reply(request)
     except Exception as exc:  # noqa: BLE001 - recorded, run continues
         result.error = _describe(exc)
         return result
     finally:
         for record in recorder.calls[calls_before:]:
+            result.agent_calls += 1
             result.input_tokens += record.input_tokens
             result.output_tokens += record.output_tokens
             result.cache_read_input_tokens += record.cache_read_input_tokens
@@ -283,6 +366,8 @@ def run_evaluation(
     trials: int = 1,
     control: str | None = None,
     prompt_caching: bool = True,
+    arm: str = DEFAULT_ARM,
+    top_k: int = DEFAULT_TOP_K,
 ) -> dict[str, Any]:
     """Run cases sequentially through the production agent and grade them.
 
@@ -304,6 +389,14 @@ def run_evaluation(
     prompt_caching : bool
         Cache the agent's system prompt (eval-only; see :class:`RecordingClient`).
         The judge call is never cached.
+    arm : str
+        ``"stuffing"`` (default: production's whole-knowledge-base prompt),
+        ``"rag"`` (stable prefix plus the ``top_k`` retrieved projects) or
+        ``"rag-index"`` (as ``rag`` with the Technology Index kept in the prefix).
+        Both RAG arms send two system blocks, the prefix cached and the
+        retrieved projects not (see :func:`evals.retrieval.build_rag_prompt`).
+    top_k : int
+        Projects retrieved per question on the RAG arms (at least 1).
 
     Returns
     -------
@@ -311,17 +404,37 @@ def run_evaluation(
         JSON-serialisable run record: metadata, per-case results, totals by
         category and token totals.
     """
+    if arm not in ARMS:
+        raise ValueError(f"unknown arm {arm!r}; expected one of {list(ARMS)}")
+    if arm != DEFAULT_ARM and control is not None:
+        raise ValueError(f"control {control!r} applies to the stuffing arm only, not {arm!r}")
+    if arm != DEFAULT_ARM and top_k < 1:
+        raise ValueError(f"top_k must be at least 1, got {top_k}")
     lambda_module = load_lambda_function()
-    system_prompt = build_agent_prompt(lambda_module, control)
     recorder = RecordingClient(agent_client, cache_system_prompt=prompt_caching)
-    agent = lambda_module.ChatAgent(
-        client=recorder,
-        system_prompt=system_prompt,
-    )
+    agent: Any = None
+    rag: RagSetup | None = None
+    if arm == DEFAULT_ARM:
+        agent = lambda_module.ChatAgent(
+            client=recorder,
+            system_prompt=build_agent_prompt(lambda_module, control),
+        )
+    else:
+        knowledge_base = lambda_module.load_knowledge_base()
+        rag = RagSetup(
+            arm=arm,
+            top_k=top_k,
+            index=ProjectIndex.from_knowledge_base(lambda_module, knowledge_base),
+            knowledge_base=knowledge_base,
+            make_agent=lambda system: lambda_module.ChatAgent(
+                client=recorder, system_prompt=system
+            ),
+        )
     results = [
         run_case(
             case,
             agent=agent,
+            rag=rag,
             recorder=recorder,
             lambda_module=lambda_module,
             judge_client=judge_client,
@@ -341,6 +454,8 @@ def run_evaluation(
         "knowledge_base_sha256": hashlib.sha256(KNOWLEDGE_BASE_PATH.read_bytes()).hexdigest(),
         "trials": trials,
         "control": control,
+        "arm": arm,
+        "top_k": top_k if arm != DEFAULT_ARM else None,
         "prompt_caching": prompt_caching,
         "totals_by_category": by_category,
         "token_totals": tokens,
@@ -379,6 +494,30 @@ def _reasons(result: dict[str, Any]) -> list[str]:
     ]
 
 
+def _per_call_line(run: dict[str, Any]) -> str:
+    """Mean tokens per agent call (uncached / cache read / cache write / output)
+    and median and p90 agent latency, over trials that made an agent call."""
+    called = [
+        r for r in run["results"] if r.get("agent_calls", 0 if r["status"] == "skipped" else 1)
+    ]
+    calls = sum(r.get("agent_calls", 1) for r in called)
+    if not calls:
+        return "per call: n/a (no agent calls)"
+
+    def mean(key: str) -> float:
+        return sum(r.get(key, 0) for r in called) / calls
+
+    latencies = sorted(r["latency_seconds"] * 1000 for r in called)
+    p90 = latencies[math.ceil(0.9 * len(latencies)) - 1]
+    return (
+        f"per call: in uncached={mean('input_tokens'):.1f} "
+        f"cache_read={mean('cache_read_input_tokens'):.1f} "
+        f"cache_write={mean('cache_creation_input_tokens'):.1f} "
+        f"out={mean('output_tokens'):.1f}; "
+        f"latency median={statistics.median(latencies):.0f}ms p90={p90:.0f}ms (n={calls})"
+    )
+
+
 def format_summary(run: dict[str, Any]) -> str:
     """Render a console summary by category, then each case that did not pass.
 
@@ -391,6 +530,7 @@ def format_summary(run: dict[str, Any]) -> str:
         f"agent={run['agent_model']} judge={run['judge_model']} "
         f"git={run['git_sha']} trials={run['trials']} "
         f"control={run.get('control') or 'none'} "
+        f"arm={run.get('arm', DEFAULT_ARM)} top_k={run.get('top_k') or 'n/a'} "
         f"cache={'on' if run.get('prompt_caching', True) else 'off'}",
         f"{'category':<14}{'passed':>9}{'pass':>6}{'fail':>6}{'error':>7}{'skipped':>9}",
     ]
@@ -411,6 +551,7 @@ def format_summary(run: dict[str, Any]) -> str:
         f"out={tokens['output_tokens']}; "
         f"judge in={tokens['judge_input_tokens']} out={tokens['judge_output_tokens']}"
     )
+    lines.append(_per_call_line(run))
     for case_id, trials in _case_outcomes(run).items():
         passed = sum(t["status"] == "pass" for t in trials)
         if passed == len(trials):

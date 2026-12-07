@@ -11,12 +11,24 @@ from evals.credentials import KEYCHAIN_SERVICE, resolve_api_key
 from evals.dataset import (
     CATEGORIES,
     DEFAULT_DATASET_PATH,
+    Case,
     DatasetError,
     count_by_category,
     load_dataset,
 )
 from evals.graders import DEFAULT_JUDGE_MODEL
-from evals.runner import CONTROLS, format_summary, overall_pass_rate, run_evaluation, write_results
+from evals.retrieval import ProjectIndex, case_request_messages, retrieval_report
+from evals.runner import (
+    ARMS,
+    CONTROLS,
+    DEFAULT_ARM,
+    DEFAULT_TOP_K,
+    format_summary,
+    load_lambda_function,
+    overall_pass_rate,
+    run_evaluation,
+    write_results,
+)
 
 DEFAULT_RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
@@ -37,6 +49,31 @@ def _build_parser() -> argparse.ArgumentParser:
         "--no-cache",
         action="store_true",
         help="disable prompt caching of the agent's system prompt (default: on)",
+    )
+    parser.add_argument(
+        "--arm",
+        choices=ARMS,
+        default=DEFAULT_ARM,
+        help="stuffing: whole knowledge base in the prompt (default, production); "
+        "rag: stable prefix plus the top-k retrieved projects; "
+        "rag-index: as rag, keeping the Technology Index in the prefix",
+    )
+    parser.add_argument(
+        "--top-k",
+        type=int,
+        default=DEFAULT_TOP_K,
+        help=f"projects retrieved per question on the rag arms (default {DEFAULT_TOP_K})",
+    )
+    parser.add_argument(
+        "--dataset",
+        type=Path,
+        help="YAML case file (default: evals/golden.yaml)",
+    )
+    parser.add_argument(
+        "--retrieval-report",
+        action="store_true",
+        help="print recall@k of retrieval over cases with project sources; "
+        "needs --arm rag or rag-index; no API calls",
     )
     parser.add_argument("--judge-model", default=DEFAULT_JUDGE_MODEL)
     parser.add_argument("--no-judge", action="store_true", help="deterministic checks only")
@@ -60,6 +97,21 @@ def _default_client_factory(api_key: str) -> Any:
     return anthropic.Anthropic(api_key=api_key)
 
 
+def _print_retrieval(cases: list[Case], top_k: int, *, report: bool) -> None:
+    """Print each case's retrieved project ids, then the recall report if asked.
+
+    Retrieval only: no client is built and no API is called.
+    """
+    lambda_module = load_lambda_function()
+    index = ProjectIndex.from_knowledge_base(lambda_module, lambda_module.load_knowledge_base())
+    print(f"retrieved projects (top {top_k}):")
+    for case in cases:
+        ids = index.top_ids(case_request_messages(lambda_module, case), top_k)
+        print(f"  {case.id}: {', '.join(ids)}")
+    if report:
+        print(retrieval_report(cases, index, lambda_module=lambda_module, top_k=top_k).format())
+
+
 def main(
     argv: Sequence[str] | None = None,
     *,
@@ -81,8 +133,21 @@ def main(
     args = _build_parser().parse_args(argv)
     env = os.environ if env is None else env
 
+    if args.top_k < 1:
+        print("error: --top-k must be at least 1", file=sys.stderr)
+        return 2
+    if args.arm != DEFAULT_ARM and args.control is not None:
+        print(
+            f"error: --control applies to the stuffing arm only, not {args.arm}",
+            file=sys.stderr,
+        )
+        return 2
+    if args.retrieval_report and args.arm == DEFAULT_ARM:
+        print("error: --retrieval-report needs --arm rag or --arm rag-index", file=sys.stderr)
+        return 2
+
     try:
-        cases = load_dataset(dataset_path)
+        cases = load_dataset(args.dataset if args.dataset is not None else dataset_path)
     except DatasetError as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 2
@@ -95,10 +160,12 @@ def main(
     if args.only is not None:
         cases = [c for c in cases if c.category == args.only]
 
-    if args.dry_run:
+    if args.dry_run or args.retrieval_report:
         print(f"{len(cases)} cases")
         for category, count in count_by_category(cases).items():
             print(f"  {category}: {count}")
+        if args.arm != DEFAULT_ARM:
+            _print_retrieval(cases, args.top_k, report=args.retrieval_report)
         return 0
 
     api_key = resolve_api_key(env, run_command=run_command, platform=platform)
@@ -116,6 +183,8 @@ def main(
         trials=args.trials,
         control=args.control,
         prompt_caching=not args.no_cache,
+        arm=args.arm,
+        top_k=args.top_k,
     )
     path = write_results(run, results_dir)
     print(format_summary(run))
