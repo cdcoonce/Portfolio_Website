@@ -300,3 +300,48 @@ class TestJudgeRequest:
         schema = request["output_config"]["format"]["schema"]
         assert schema["properties"]["verdict"]["enum"] == ["pass", "fail"]
         assert set(schema["required"]) == {"verdict", "reason"}
+
+
+class TestLinkEveryNamedProject:
+    LINKS = {
+        "Oura Ring Health Data Pipeline": "https://github.com/cdcoonce/Oura-Pipeline",
+        "Renewable Asset Performance Pipeline": "https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics",
+    }
+
+    def check(self, answer: str, history: str = "") -> list[str]:
+        return grade_deterministic(
+            answer,
+            link_every_named_project=True,
+            project_links=self.LINKS,
+            history=history,
+        )
+
+    def test_passes_when_every_named_project_has_its_url(self):
+        answer = (
+            "Oura Ring Health Data Pipeline (https://github.com/cdcoonce/Oura-Pipeline) and "
+            "Renewable Asset Performance Pipeline "
+            "(https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics)."
+        )
+        assert self.check(answer) == []
+
+    def test_one_url_does_not_cover_a_second_named_project(self):
+        answer = (
+            "Oura Ring Health Data Pipeline and Renewable Asset Performance Pipeline use dbt. "
+            "https://github.com/cdcoonce/Oura-Pipeline"
+        )
+        failures = self.check(answer)
+        assert len(failures) == 1
+        assert "Renewable Asset Performance Pipeline" in failures[0]
+
+    def test_a_url_given_earlier_in_the_conversation_counts(self):
+        history = "Here it is: https://github.com/cdcoonce/Oura-Pipeline"
+        assert self.check("The Oura Ring Health Data Pipeline uses dbt.", history) == []
+
+    def test_a_project_the_answer_does_not_name_needs_no_url(self):
+        assert self.check("Charles likes data.") == []
+
+    def test_a_title_inside_a_url_is_not_a_mention(self):
+        assert self.check("See https://github.com/cdcoonce/Oura-Pipeline") == []
+
+    def test_off_by_default(self):
+        assert grade("Oura Ring Health Data Pipeline uses dbt.") == []

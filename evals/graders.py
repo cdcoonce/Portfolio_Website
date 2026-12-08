@@ -3,7 +3,7 @@
 import json
 import re
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, Mapping
 
 DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5"
 JUDGE_MAX_TOKENS = 1024
@@ -116,6 +116,9 @@ def grade_deterministic(
     max_sentences: int | None = None,
     max_words: int | None = None,
     must_include_url: bool = False,
+    link_every_named_project: bool = False,
+    project_links: Mapping[str, str] | None = None,
+    history: str = "",
 ) -> list[str]:
     """Run the deterministic checks against an answer.
 
@@ -137,6 +140,15 @@ def grade_deterministic(
         (see :func:`count_words`).
     must_include_url : bool
         When True, the answer must contain an ``http://`` or ``https://`` URL.
+    link_every_named_project : bool
+        When True, every project whose full title the answer names (outside URLs)
+        must have its URL in the answer or in ``history``. One link does not
+        cover a second project.
+    project_links : mapping of str to str
+        Project title to URL; required with ``link_every_named_project``.
+    history : str
+        Earlier conversation text; a URL given there counts, as the prompt only
+        asks for a link not already given.
 
     Returns
     -------
@@ -163,7 +175,22 @@ def grade_deterministic(
             failures.append(f"too many words: {found_words} (limit {max_words})")
     if must_include_url and not _URL.search(answer):
         failures.append("missing URL: no http:// or https:// link in the answer")
+    if link_every_named_project:
+        failures.extend(_missing_project_links(answer, project_links or {}, history))
     return failures
+
+
+def _missing_project_links(
+    answer: str, project_links: Mapping[str, str], history: str
+) -> list[str]:
+    """One failure per project the answer names whose URL appears nowhere."""
+    prose = _URL.sub(" ", answer).lower()
+    linked = f"{answer} {history}".lower()
+    return [
+        f"missing link for named project {title!r}: {url}"
+        for title, url in project_links.items()
+        if title.lower() in prose and url.lower() not in linked
+    ]
 
 
 def _render_conversation(messages: list[dict[str, str]] | tuple[dict[str, str], ...]) -> str:

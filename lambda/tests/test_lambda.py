@@ -574,6 +574,16 @@ class TestInstructionWording:
         assert "one line per item" in block
         assert prompt.rstrip().endswith("even if every fact in it is right.")
 
+    def test_link_rule_is_per_project(self):
+        from lambda_function import build_system_prompt
+        prompt = build_system_prompt()
+        block = prompt[prompt.index("- LENGTH LIMITS"):]
+        assert "Every project you name gets its own link right after its name" in prompt
+        assert "ends with that project's link" not in block
+        assert "on its own line" in block
+        assert "never one paragraph" in block
+        assert "unless that link already appeared earlier in the conversation" in block
+
 
 class TestIndexExcludedTools:
     def test_python_is_not_indexed(self):

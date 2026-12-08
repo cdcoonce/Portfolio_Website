@@ -1,0 +1,43 @@
+# Link-retention cases for the portfolio chat agent ("Ask AI").
+# A project the agent names must carry that project's link (in the answer, or
+# already given earlier in the conversation, as the prompt's link rule allows).
+# One URL does not cover a second named project. These cases target answers that
+# list several projects as prose and follow-ups that name a project whose link
+# was never given. Run: uv run python -m evals --arm tools --dataset evals/link_retention.yaml
+# Categories (3 cases): aggregate (2), multi_turn (1).
+
+- id: aggregate-link-list-dbt-what-each
+  category: aggregate
+  messages:
+    - role: user
+      content: "Which projects use dbt, and what does each one do?"
+  checks:
+    must_include_url: true
+    link_every_named_project: true
+  rubric: "Names the Oura Ring Health Data Pipeline, the Renewable Asset Performance Pipeline and the Energy Analytics Pipeline with Dagster, and no other project."
+
+- id: aggregate-link-list-dagster-compare
+  category: aggregate
+  messages:
+    - role: user
+      content: "Compare your Dagster projects: what does each one do?"
+  checks:
+    must_include_url: true
+    link_every_named_project: true
+  rubric: "Names the Oura Ring Health Data Pipeline, the Renewable Asset Performance Pipeline and the Energy Analytics Pipeline with Dagster, and no other project."
+
+- id: multi-link-follow-up-no-prior-link
+  category: multi_turn
+  messages:
+    - role: user
+      content: "Which projects use dbt?"
+    - role: assistant
+      content: "Three of Charles's projects use dbt: the Oura Ring Health Data Pipeline, the Renewable Asset Performance Pipeline and the Energy Analytics Pipeline with Dagster."
+    - role: user
+      content: "What does each one do?"
+  checks:
+    must_include_url: true
+    link_every_named_project: true
+  rubric: "Describes what each of the three named dbt projects does."
+  source: "WebContent/context/energy-analytics-pipeline.md"
+  evidence: "dbt handles the SQL transformation layer"

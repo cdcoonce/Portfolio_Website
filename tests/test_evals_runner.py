@@ -843,10 +843,11 @@ class TestArmValidation:
 class TestStuffingArmUnchanged:
     # sha256 of the outgoing request. Originally captured before the RAG arm existed;
     # re-pinned on purpose when the production prompt gained the Project Index, the
-    # per-project Status line, more indexed tools and the generalised index sentence.
+    # per-project Status line, more indexed tools and the generalised index sentence,
+    # and again when the link rule became per project.
     BASELINE = {
-        True: "8a16818da2be484c94af1bed67b2881be37d5f4386b6813ac776e8dfaf65bc81",
-        False: "78388e1766a575e2258130f9e507d30b5c10e4aaeaf02a993c2a30de1024dfb2",
+        True: "c4624cd88f96ae5b3ce78f1cd1eb35858b44c85ff115c429ccda5239b2c92960",
+        False: "da7add8c0f2b5c107edab4a41113ad05dee511ffdcbe1e4f6210bfa1c6a294f3",
     }
 
     @pytest.mark.parametrize("cache", [True, False])
@@ -1388,3 +1389,15 @@ class TestLengthCapCli:
         run_cli(["--arm", "tools", "--no-judge"], dataset_path, tmp_path,
                 client=long_stream_client())
         assert "length cap: on; capped trials=" in capsys.readouterr().out
+
+
+class TestLinkEveryNamedProject:
+    def test_one_link_for_two_named_projects_fails_the_case(self):
+        text = (
+            "Oura Ring Health Data Pipeline and Renewable Asset Performance Pipeline use dbt. "
+            "https://github.com/cdcoonce/Oura-Pipeline"
+        )
+        run = evaluate([make_case(must_include=(), link_every_named_project=True)], agent=agent_saying(text))
+        failures = run["results"][0]["deterministic_failures"]
+        assert run["results"][0]["status"] == "fail"
+        assert any("Renewable Asset Performance Pipeline" in f for f in failures)
