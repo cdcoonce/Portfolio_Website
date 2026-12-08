@@ -281,6 +281,15 @@ def _describe(exc: BaseException) -> str:
     return f"{type(exc).__name__}: {exc}"
 
 
+def _project_links(lambda_module: Any) -> dict[str, str]:
+    """Project title to URL from the production knowledge base."""
+    return {
+        str(p["title"]): str(p["url"]).strip()
+        for p in lambda_module.load_knowledge_base()["projects"]
+        if p.get("title") and str(p.get("url") or "").strip()
+    }
+
+
 def run_case(
     case: Case,
     *,
@@ -367,6 +376,9 @@ def run_case(
         max_sentences=case.max_sentences,
         max_words=case.max_words,
         must_include_url=case.must_include_url,
+        link_every_named_project=case.link_every_named_project,
+        project_links=_project_links(lambda_module) if case.link_every_named_project else None,
+        history=" ".join(m["content"] for m in case.messages[:-1]),
     )
     if result.stop_reason == "max_tokens":
         result.deterministic_failures.append(TRUNCATED_FAILURE)

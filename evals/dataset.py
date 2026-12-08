@@ -40,7 +40,7 @@ _CASE_KEYS = frozenset(
     {"id", "category", "messages", "checks", "rubric", "source", "evidence"}
 )
 _LIST_CHECK_KEYS = ("must_include", "must_include_any", "must_not_include")
-_CHECK_KEYS = (*_LIST_CHECK_KEYS, "max_sentences", "max_words", "must_include_url")
+_CHECK_KEYS = (*_LIST_CHECK_KEYS, "max_sentences", "max_words", "must_include_url", "link_every_named_project")
 _KEBAB_CASE = re.compile(r"^[a-z0-9]+(-[a-z0-9]+)*$")
 
 
@@ -70,6 +70,9 @@ class Case:
         Fail when the answer has more whitespace-separated words than this.
     must_include_url : bool
         Fail when the answer contains no ``http://`` or ``https://`` URL.
+    link_every_named_project : bool
+        Fail when the answer names a project (by title) and neither it nor the
+        earlier conversation carries that project's URL.
     source, evidence : str | None
         Knowledge-base file and verbatim quote backing the expected answer.
     """
@@ -84,6 +87,7 @@ class Case:
     max_sentences: int | None = None
     max_words: int | None = None
     must_include_url: bool = False
+    link_every_named_project: bool = False
     source: str | None = None
     evidence: str | None = None
 
@@ -97,6 +101,7 @@ class Case:
             or self.max_sentences is not None
             or self.max_words is not None
             or self.must_include_url
+            or self.link_every_named_project
         )
 
 
@@ -149,9 +154,9 @@ def _validate_checks(case_id: str, checks: Any) -> dict[str, Any]:
                 raise DatasetError(f"{case_id}: checks.{key} must be an integer >= 1")
             parsed[key] = values
             continue
-        if key == "must_include_url":
+        if key in ("must_include_url", "link_every_named_project"):
             if values is not True:
-                raise DatasetError(f"{case_id}: checks.must_include_url must be true")
+                raise DatasetError(f"{case_id}: checks.{key} must be true")
             parsed[key] = True
             continue
         if not isinstance(values, list) or not all(
@@ -226,6 +231,7 @@ def _validate_case(raw: Any, index: int, seen: set[str], repo_root: Path) -> Cas
         max_sentences=checks.get("max_sentences"),
         max_words=checks.get("max_words"),
         must_include_url=checks.get("must_include_url", False),
+        link_every_named_project=checks.get("link_every_named_project", False),
         source=raw.get("source"),
         evidence=raw.get("evidence"),
     )

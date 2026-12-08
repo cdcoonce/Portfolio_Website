@@ -1388,3 +1388,15 @@ class TestLengthCapCli:
         run_cli(["--arm", "tools", "--no-judge"], dataset_path, tmp_path,
                 client=long_stream_client())
         assert "length cap: on; capped trials=" in capsys.readouterr().out
+
+
+class TestLinkEveryNamedProject:
+    def test_one_link_for_two_named_projects_fails_the_case(self):
+        text = (
+            "Oura Ring Health Data Pipeline and Renewable Asset Performance Pipeline use dbt. "
+            "https://github.com/cdcoonce/Oura-Pipeline"
+        )
+        run = evaluate([make_case(must_include=(), link_every_named_project=True)], agent=agent_saying(text))
+        failures = run["results"][0]["deterministic_failures"]
+        assert run["results"][0]["status"] == "fail"
+        assert any("Renewable Asset Performance Pipeline" in f for f in failures)
