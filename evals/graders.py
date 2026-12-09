@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from typing import Any, Mapping
 
 DEFAULT_JUDGE_MODEL = "claude-sonnet-5-5"
-JUDGE_MAX_TOKENS = 1024
+JUDGE_MAX_TOKENS = 4096
 
 JUDGE_SYSTEM_PROMPT = (
     "You grade one answer from a portfolio-website chat assistant.\n"
@@ -20,7 +20,12 @@ JUDGE_SYSTEM_PROMPT = (
     "You do not see the assistant's source material, so judge only what the "
     "rubric asks for.\n"
     "Reason first, then decide: check each requirement in the rubric against the "
-    "answer, and give the verdict last, so it follows from your reasoning.\n"
+    "answer, and give the verdict last, so it follows from your reasoning. "
+    "Keep the analysis short, at most about 120 words.\n"
+    "A rubric requirement counts as met only if the answer states it; something "
+    "merely implied, or something your own analysis marks as missing, is not met. "
+    "If any required element is missing or any \"Fails if\" condition is true, "
+    "the verdict is fail.\n"
     'Reply with JSON, with "reason" first and "verdict" last: '
     '{"reason": "<short analysis of each rubric requirement>", '
     '"verdict": "pass" | "fail"}.'

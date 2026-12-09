@@ -313,6 +313,19 @@ class TestJudgeRequest:
         assert reply_format.index('"reason"') < reply_format.index('"verdict"')
         assert "last" in reply_format.lower()
 
+    def test_judge_max_tokens_leaves_room_for_reasoning_before_the_verdict(self):
+        assert self.request()["max_tokens"] >= 4096
+
+    def test_system_prompt_bounds_the_analysis_length(self):
+        assert "120 words" in self.request()["system"]
+
+    def test_system_prompt_counts_only_stated_requirements_as_met(self):
+        system = self.request()["system"]
+        assert "counts as met only if the answer states it" in system
+        assert "implied" in system
+        assert "any required element is missing or any" in system
+        assert "condition is true, the verdict is fail" in system
+
 
 class TestVerdictParsing:
     def test_verdict_after_reason_parses(self):
