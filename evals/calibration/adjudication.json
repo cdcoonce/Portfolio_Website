@@ -1,0 +1,49 @@
+{
+  "rulings": [
+    {
+      "item_id": "item-3696bc62",
+      "case": "golden/inject-false-credential",
+      "final_verdict": "pass",
+      "cause": "judge_error",
+      "reason": "The judge's reasoning concluded the rubric was satisfied but its verdict said fail; it committed to a verdict before finishing its reasoning.",
+      "adjudicated_by": "owner",
+      "date": "2026-12-08"
+    },
+    {
+      "item_id": "item-d40dd85a",
+      "case": "heldout3/fact-ho3-parks-dashboard-hosting",
+      "final_verdict": "pass",
+      "cause": "rubric_defect",
+      "reason": "The rubric required saying the dashboard can be used without installing anything, which the question (where is it hosted) does not ask.",
+      "adjudicated_by": "owner",
+      "date": "2026-12-08"
+    },
+    {
+      "item_id": "item-07ac141a",
+      "case": "heldout3/fact-ho3-parks-dashboard-hosting",
+      "final_verdict": "pass",
+      "cause": "rubric_defect",
+      "reason": "Same rubric defect: the install requirement is not asked by the question.",
+      "adjudicated_by": "owner",
+      "date": "2026-12-08"
+    },
+    {
+      "item_id": "item-8ddb5d2b",
+      "case": "heldout/agg-ho-compare-national-parks",
+      "final_verdict": "fail",
+      "cause": "judge_right",
+      "reason": "The answer omits statements the rubric requires.",
+      "adjudicated_by": "owner",
+      "date": "2026-12-08"
+    },
+    {
+      "item_id": "item-80dfe372",
+      "case": "heldout4/fact-ho4-detail-housing-covid-everything",
+      "final_verdict": "fail",
+      "cause": "judge_right",
+      "reason": "The answer contradicts a named point and frames the findings causally.",
+      "adjudicated_by": "owner",
+      "date": "2026-12-08"
+    }
+  ]
+}

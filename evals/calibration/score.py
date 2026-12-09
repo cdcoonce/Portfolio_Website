@@ -4,7 +4,11 @@ Compares the judge's verdicts with the reviewer's, item by item, and reports raw
 counts, per-side agreement with Wilson intervals, a noisy inverse-probability
 weighted estimate for latest-prompt strata, and every disagreement.
 
-Usage: ``uv run python -m evals.calibration.score --labels <sheet.md> [--key sample_key.json]``.
+Usage: ``uv run python -m evals.calibration.score --labels <sheet.md> [--key sample_key.json]
+[--adjudication adjudication.json] [--judge-verdicts rejudge.json]``.
+``--adjudication`` also reports the judge against the final verdicts (the reviewer's
+label overridden by the owner's ruling) and disagreements by cause;
+``--judge-verdicts`` scores re-judged verdicts in place of those stored in the key.
 Exit code 2 means the labels are incomplete or inconsistent with the key.
 """
 
@@ -85,8 +89,19 @@ def _interval_text(k: int, n: int) -> str:
     return text
 
 
-def score(sheet_text: str, key: dict[str, dict[str, Any]]) -> dict[str, Any]:
-    """Score a sheet against a key. Raises ``LabelError`` if it cannot be scored."""
+def score(
+    sheet_text: str,
+    key: dict[str, dict[str, Any]],
+    *,
+    adjudication: dict[str, Any] | None = None,
+    judge_verdicts: dict[str, dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Score a sheet against a key. Raises ``LabelError`` if it cannot be scored.
+
+    ``judge_verdicts`` (id -> ``{"verdict", "reasoning"}``) replaces the judge's
+    verdicts and reasoning in the key. ``adjudication`` (``{"rulings": [...]}``)
+    adds a ``final`` block scored against the owner's rulings.
+    """
     header, entries, dupes = parse_sheet(sheet_text)
     problems: dict[str, list[str]] = {}
     unknown = sorted(i for i in entries if i not in key)
@@ -103,6 +118,10 @@ def score(sheet_text: str, key: dict[str, dict[str, Any]]) -> dict[str, Any]:
         ("invalid verdict", invalid),
         ("not in key", unknown),
         ("duplicated", sorted(dupes)),
+        (
+            "no judge verdict",
+            sorted(i for i in key if judge_verdicts is not None and i not in judge_verdicts),
+        ),
     ):
         if ids:
             problems[name] = ids
@@ -112,6 +131,12 @@ def score(sheet_text: str, key: dict[str, dict[str, Any]]) -> dict[str, Any]:
     rows: list[dict[str, Any]] = []
     for item_id in sorted(key, key=lambda i: key[i].get("number", 0)):
         meta, ent = key[item_id], entries[item_id]
+        if judge_verdicts is not None:
+            meta = {
+                **meta,
+                "judge_verdict": judge_verdicts[item_id]["verdict"],
+                "judge_reasoning": judge_verdicts[item_id].get("reasoning", ""),
+            }
         rows.append(
             {
                 "id": item_id,
@@ -145,7 +170,7 @@ def score(sheet_text: str, key: dict[str, dict[str, Any]]) -> dict[str, Any]:
 
     disagreements = [r for r in rows if r["judge"] != r["reviewer"]]
     concerned = [r for r in rows if r["judge"] == r["reviewer"] and _has_concern(r["concern"])]
-    return {
+    result = {
         "labels_header": header,
         "n_items": len(rows),
         "table": table,
@@ -158,6 +183,36 @@ def score(sheet_text: str, key: dict[str, dict[str, Any]]) -> dict[str, Any]:
         "disagreements": disagreements,
         "agreements_with_concern": concerned,
     }
+    if adjudication is not None:
+        result["final"] = _final_block(rows, adjudication)
+    return result
+
+
+def _final_block(rows: list[dict[str, Any]], adjudication: dict[str, Any]) -> dict[str, Any]:
+    """Score the judge against the final verdicts: reviewer overridden by rulings."""
+    rulings = {r["item_id"]: r for r in adjudication.get("rulings", [])}
+    table = {j: {f: 0 for f in ("pass", "fail")} for j in ("pass", "fail")}
+    by_cause: dict[str, int] = {}
+    for row in rows:
+        ruling = rulings.get(row["id"])
+        final = ruling["final_verdict"].lower() if ruling else row["reviewer"]
+        row["final"] = final
+        table[row["judge"]][final] += 1
+        if row["judge"] != row["reviewer"]:
+            cause = ruling["cause"] if ruling else "unadjudicated"
+            by_cause[cause] = by_cause.get(cause, 0) + 1
+
+    def agree(side: str) -> dict[str, int]:
+        subset = [r for r in rows if r["judge"] == side]
+        return {"k": sum(r["final"] == side for r in subset), "n": len(subset)}
+
+    return {
+        "table": table,
+        "agreement_judge_fail": agree("fail"),
+        "agreement_judge_pass": agree("pass"),
+        "n_rulings_applied": sum(r["id"] in rulings for r in rows),
+        "disagreements_by_cause": by_cause,
+    }
 
 
 def _row_text(r: dict[str, Any]) -> list[str]:
@@ -169,6 +224,25 @@ def _row_text(r: dict[str, Any]) -> list[str]:
         f"    reviewer note: {r['note'] or '(none)'}",
         f"    concern: {r['concern'] or '(none)'}",
     ]
+
+
+def _render_final(final: dict[str, Any]) -> list[str]:
+    t = final["table"]
+    out = [
+        "",
+        f"Against final verdicts (reviewer label overridden by {final['n_rulings_applied']} owner rulings)",
+        "                  final PASS     final FAIL",
+        f"  judge PASS      {t['pass']['pass']:>10}  {t['pass']['fail']:>13}",
+        f"  judge FAIL      {t['fail']['pass']:>10}  {t['fail']['fail']:>13}",
+        f"  judge FAIL agrees with final: {_interval_text(**final['agreement_judge_fail'])}",
+        f"  judge PASS agrees with final: {_interval_text(**final['agreement_judge_pass'])}",
+        "  Judge-vs-reviewer disagreements by cause:",
+    ]
+    for cause, count in sorted(final["disagreements_by_cause"].items()):
+        out.append(f"    {cause}: {count}")
+    if not final["disagreements_by_cause"]:
+        out.append("    (none)")
+    return out
 
 
 def render(result: dict[str, Any]) -> str:
@@ -204,6 +278,8 @@ def render(result: dict[str, Any]) -> str:
         f"  {result['n_older_excluded']} older-prompt items are excluded: they have no "
         "matching PASS population."
     )
+    if "final" in result:
+        out += _render_final(result["final"])
     out += ["", f"Disagreements ({len(result['disagreements'])})"]
     for r in result["disagreements"]:
         out += _row_text(r)
@@ -217,11 +293,24 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--labels", type=Path, required=True)
     parser.add_argument("--key", type=Path, default=DEFAULT_KEY)
+    parser.add_argument("--adjudication", type=Path, default=None)
+    parser.add_argument("--judge-verdicts", type=Path, default=None, dest="judge_verdicts")
     parser.add_argument("--json", type=Path, default=None, dest="json_out")
     args = parser.parse_args(argv)
     key = json.loads(args.key.read_text(encoding="utf-8"))
+    adjudication = (
+        json.loads(args.adjudication.read_text(encoding="utf-8")) if args.adjudication else None
+    )
+    judge_verdicts = (
+        json.loads(args.judge_verdicts.read_text(encoding="utf-8")) if args.judge_verdicts else None
+    )
     try:
-        result = score(args.labels.read_text(encoding="utf-8"), key)
+        result = score(
+            args.labels.read_text(encoding="utf-8"),
+            key,
+            adjudication=adjudication,
+            judge_verdicts=judge_verdicts,
+        )
     except LabelError as err:
         for name, ids in err.problems.items():
             print(f"error: {name}: {', '.join(ids)}", file=sys.stderr)
