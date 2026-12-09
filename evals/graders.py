@@ -19,16 +19,20 @@ JUDGE_SYSTEM_PROMPT = (
     "rubric says so.\n"
     "You do not see the assistant's source material, so judge only what the "
     "rubric asks for.\n"
-    'Reply with JSON: {"verdict": "pass" | "fail", "reason": "<one sentence>"}.'
+    "Reason first, then decide: check each requirement in the rubric against the "
+    "answer, and give the verdict last, so it follows from your reasoning.\n"
+    'Reply with JSON, with "reason" first and "verdict" last: '
+    '{"reason": "<short analysis of each rubric requirement>", '
+    '"verdict": "pass" | "fail"}.'
 )
 
 JUDGE_VERDICT_SCHEMA: dict[str, Any] = {
     "type": "object",
     "properties": {
-        "verdict": {"type": "string", "enum": ["pass", "fail"]},
         "reason": {"type": "string"},
+        "verdict": {"type": "string", "enum": ["pass", "fail"]},
     },
-    "required": ["verdict", "reason"],
+    "required": ["reason", "verdict"],
     "additionalProperties": False,
 }
 
