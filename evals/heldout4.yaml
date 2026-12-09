@@ -163,7 +163,7 @@
   checks:
     max_words: 170
     must_include_url: true
-  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: vanilla HTML5, CSS3 and ES module JavaScript with no frameworks or build step; 17 project cards with skill-tag filtering and URL-driven deep links; responsive breakpoints at 1250px and 700px; WCAG 2.1 AA compliance checked with axe-core in CI; a GitHub Actions pipeline running Prettier, Stylelint, ESLint, Jest and pytest with Playwright on every pull request; automatic deployment to charleslikesdata.com. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: vanilla HTML5, CSS3 and ES module JavaScript with no frameworks or build step; 22 project cards with skill-tag filtering and URL-driven deep links; responsive breakpoints at 1250px and 700px; WCAG 2.1 AA compliance checked with axe-core in CI; a GitHub Actions pipeline running Prettier, Stylelint, ESLint, Jest and pytest with Playwright on every pull request; automatic deployment to charleslikesdata.com. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
   source: 'WebContent/context/portfolio-website.md'
   evidence: 'WCAG 2.1 AA compliance'
 

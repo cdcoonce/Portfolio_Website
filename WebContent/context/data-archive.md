@@ -9,15 +9,15 @@
 
 ## Summary
 
-A data preservation project where Charles designed and deployed Python scripts to export, validate, and anonymize historical Google Analytics 3 data from 70 web properties before Google's deprecation deadline. Completed during his internship at OneAmerica Financial, this project preserved over 10 years of web analytics data that would have otherwise been permanently lost.
+A data preservation project where Charles designed and deployed Python scripts to export, validate, and anonymize historical Google Analytics 3 data from 67 web properties before Google's deprecation deadline. Completed during his internship at OneAmerica Financial, this project preserved over 10 years of web analytics data that would have otherwise been permanently lost.
 
 ## Business Problem
 
-Google announced that Universal Analytics (GA3) would be permanently deprecated on July 1, 2024, after which all historical data would become inaccessible. OneAmerica Financial had 70 web properties with years of analytics history that stakeholders relied on for trend analysis and reporting. Manually exporting this data through the Google Analytics dashboard was impractical given the volume and the tight one-month deadline.
+Google announced that Universal Analytics (GA3) would be permanently deprecated on July 1, 2024, after which all historical data would become inaccessible. OneAmerica Financial had 67 web properties with years of analytics history that stakeholders relied on for trend analysis and reporting. Manually exporting this data through the Google Analytics dashboard was impractical given the volume and the tight one-month deadline.
 
 ## Approach
 
-Charles developed a Python-based automation pipeline consisting of three scripts. The first script authenticated with the Google Analytics API and iterated through all 70 properties, extracting data monthly and yearly as CSV files and saving them to an enterprise server. The second script performed automated validation — scanning each exported file to verify record counts, date ranges, and expected column headers, while flagging anomalies or missing values for manual review. The third script anonymized sensitive property names using a token mapping system, replacing identifying attributes with unique IDs before sharing or archiving the files.
+Charles developed a Python-based automation pipeline consisting of three scripts. The first script authenticated with the Google Analytics API and iterated through all 67 properties, extracting data monthly and yearly as CSV files and saving them to an enterprise server. The second script performed automated validation — scanning each exported file to verify record counts, date ranges, and expected column headers, while flagging anomalies or missing values for manual review. The third script anonymized sensitive property names using a token mapping system, replacing identifying attributes with unique IDs before sharing or archiving the files.
 
 Before writing any code, Charles collaborated with stakeholders to define and finalize a data dictionary specifying exactly which metrics and dimensions each CSV would contain.
 
@@ -25,7 +25,7 @@ Before writing any code, Charles collaborated with stakeholders to define and fi
 
 ### Scale & Scope
 
-- **70 web properties archived** — each with up to 10+ years of monthly and yearly data — extracted, validated, and anonymized within a one-month window before Google's irreversible July 2024 deprecation deadline.
+- **67 web properties archived** — each with up to 10+ years of monthly and yearly data — extracted, validated, and anonymized within a one-month window before Google's irreversible July 2024 deprecation deadline.
 - The automated extraction script eliminated an impractical volume of manual dashboard exports, reducing a weeks-long manual process to a single programmatic pipeline run per property — a concrete demonstration of automation's leverage on data preservation tasks.
 - All files were organized on the enterprise server by property, year, and month, preserving the original temporal structure rather than flattening the entire archive into a single export.
 
@@ -42,7 +42,7 @@ Before writing any code, Charles collaborated with stakeholders to define and fi
 
 ### Business Impact
 
-- By preserving **over 10 years of historical web analytics** across 70 properties, the project enabled OneAmerica Financial to retain trend analysis and year-over-year benchmarking capabilities that would have been permanently destroyed at the deprecation deadline — data that cannot be regenerated.
+- By preserving **over 10 years of historical web analytics** across 67 properties, the project enabled OneAmerica Financial to retain trend analysis and year-over-year benchmarking capabilities that would have been permanently destroyed at the deprecation deadline — data that cannot be regenerated.
 - Completing the project as a single developer within a one-month internship demonstrates the kind of high-leverage automation work that scales data preservation efforts without scaling headcount.
 
 ## Technologies Used
@@ -55,7 +55,7 @@ Before writing any code, Charles collaborated with stakeholders to define and fi
 
 ## Challenges & Solutions
 
-The biggest challenge was scale — 70 properties, each with potentially years of monthly data, all needing to be extracted, validated, and anonymized within about a month. Charles addressed this by building the extraction script to iterate through properties programmatically rather than handling each one manually. The validation script was essential for catching issues that would have been invisible in a manual process, such as incomplete date ranges or unexpected column mismatches.
+The biggest challenge was scale — 67 properties, each with potentially years of monthly data, all needing to be extracted, validated, and anonymized within about a month. Charles addressed this by building the extraction script to iterate through properties programmatically rather than handling each one manually. The validation script was essential for catching issues that would have been invisible in a manual process, such as incomplete date ranges or unexpected column mismatches.
 
 ## Links
 

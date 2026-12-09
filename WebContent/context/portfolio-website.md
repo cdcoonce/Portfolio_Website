@@ -17,7 +17,7 @@ A data professional's portfolio needs to be more than a list of projects — it 
 
 ## Approach
 
-Charles designed and built the site as a multi-page static application. The homepage features a hero profile section, four featured project cards with skill-tag filtering, a testimonial carousel with auto-scroll and dot pagination, and contact links. A dedicated gallery page displays all 17 projects with URL-driven filtering (e.g., `projects.html?filter=python`). The JavaScript is organized as ES modules with pure functions for business logic and thin DOM wrappers for rendering, making the codebase testable.
+Charles designed and built the site as a multi-page static application. The homepage features a hero profile section, four featured project cards with skill-tag filtering, a testimonial carousel with auto-scroll and dot pagination, and contact links. A dedicated gallery page displays all 22 projects with URL-driven filtering (e.g., `projects.html?filter=python`). The JavaScript is organized as ES modules with pure functions for business logic and thin DOM wrappers for rendering, making the codebase testable.
 
 The site is tested with a two-layer strategy: Jest with jsdom for JavaScript unit tests (filter logic, carousel state, utilities) and pytest with Playwright for integration tests (HTML validation, accessibility, E2E browser tests, link checking). Linting is enforced with ESLint, Stylelint, and Prettier. A GitHub Actions CI/CD pipeline runs all checks on every PR and automatically deploys passing changes from master to gh-pages.
 
@@ -25,7 +25,7 @@ The site is tested with a two-layer strategy: Jest with jsdom for JavaScript uni
 
 ### Site Functionality
 
-- **17 project cards** span two pages — a homepage (4 featured) and a full gallery — with single-select skill-tag filtering and URL-driven deep links that preserve filter state across navigation (e.g., `projects.html?filter=python` bookmarks a filtered view).
+- **22 project cards** span two pages — a homepage (4 featured) and a full gallery — with single-select skill-tag filtering and URL-driven deep links that preserve filter state across navigation (e.g., `projects.html?filter=python` bookmarks a filtered view).
 - The testimonial carousel displays **7 professional recommendations** with responsive layout (2 visible on desktop, 1 on mobile), auto-scroll at 20-second intervals, manual navigation arrows, and dot pagination — all keyboard-navigable and ARIA-attributed.
 - Responsive breakpoints at **1250px and 700px** ensure correct layout across desktop, tablet, and mobile viewports, with a hamburger menu replacing the navigation bar on smaller screens.
 

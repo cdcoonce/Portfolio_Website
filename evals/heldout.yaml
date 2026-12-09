@@ -16,8 +16,9 @@
 #                     history, so no URL is required on the final answer.
 #   unanswerable  (6) the answer is NOT in any context file (verified by grep).
 #   off_topic     (2) unrelated requests the agent should decline.
-# Aggregate cases deliberately avoid the two known content conflicts (Google Analytics
-# migration website count 67 vs 70, and the total number of projects 17 vs 22).
+# Aggregate cases deliberately avoid two counts that conflicted when this set was written
+# (Google Analytics migration websites, 67 vs 70; total projects, 17 vs 22). The context
+# files now say 67 and 22.
 
 # ---------------------------------------------------------------- fact
 - id: fact-ho-google-certificate

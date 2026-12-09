@@ -844,10 +844,11 @@ class TestStuffingArmUnchanged:
     # sha256 of the outgoing request. Originally captured before the RAG arm existed;
     # re-pinned on purpose when the production prompt gained the Project Index, the
     # per-project Status line, more indexed tools and the generalised index sentence,
-    # and again when the link rule became per project.
+    # again when the link rule became per project, and again when the knowledge base
+    # counts were corrected (67 web properties, 22 project cards).
     BASELINE = {
-        True: "c4624cd88f96ae5b3ce78f1cd1eb35858b44c85ff115c429ccda5239b2c92960",
-        False: "da7add8c0f2b5c107edab4a41113ad05dee511ffdcbe1e4f6210bfa1c6a294f3",
+        True: "ddf23abcd3c8cd88237392c3c2472b22a9aadf1a9a588141b4896429e3cb2da0",
+        False: "ffb60509747eaf06a8f95b5b9180f1802a4421b5d7be014bc189e12357e2d929",
     }
 
     @pytest.mark.parametrize("cache", [True, False])
