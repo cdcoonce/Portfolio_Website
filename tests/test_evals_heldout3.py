@@ -83,3 +83,9 @@ def test_no_question_text_equals_an_existing_question(heldout3, others):
         if m["role"] == "user" and _normalise(m["content"]) in existing
     ]
     assert clashes == []
+
+
+def test_parks_hosting_rubric_only_asks_where_it_is_hosted():
+    case = next(c for c in load_dataset(HELDOUT3_PATH) if c.id == "fact-ho3-parks-dashboard-hosting")
+    assert "shinyapps.io" in case.rubric
+    assert "installing" not in case.rubric
