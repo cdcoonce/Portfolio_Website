@@ -71,6 +71,15 @@ class TestIsListShaped:
         text = "Alpha does things. https://a.example/x\n\nBeta does others. https://b.example/y"
         assert is_list_shaped(text) is True
 
+    def test_one_url_line_followed_by_prose_is_not_a_list(self):
+        from lambda_function import is_list_shaped
+        assert is_list_shaped("Read it here https://a.example/x\nMore prose after.") is False
+
+    def test_two_url_lines_then_more_text_is_a_list(self):
+        from lambda_function import is_list_shaped
+        text = "A https://a.example/x\nB https://b.example/y\nclosing words"
+        assert is_list_shaped(text) is True
+
     def test_a_url_in_the_last_line_only_is_not_a_list(self):
         from lambda_function import is_list_shaped
         assert is_list_shaped("Prose here.\nMore prose https://a.example/x") is False
@@ -109,6 +118,32 @@ class TestShouldStop:
         from lambda_function import should_stop
         text = "\n".join(f"- item {i} " + words(10) for i in range(30))
         assert should_stop(text) is False
+
+
+class TestSingleLinkProseIsCapped:
+    def test_prose_with_one_link_line_is_capped(self):
+        from lambda_function import should_stop, trim_to_cap
+        text = prose(20) + " https://a.example/x\n" + prose(350)
+        assert should_stop(text) is True
+        assert len(trim_to_cap(text).split()) <= 150
+
+    def test_two_url_line_list_over_the_cap_is_untouched(self):
+        from lambda_function import should_stop
+        text = "\n\n".join(f"Project {i} " + words(40) + f" https://x.example/{i}" for i in range(2))
+        text += "\n\n" + words(150)
+        assert len(text.split()) > 150 and should_stop(text) is False
+
+    def test_streaming_prefixes_of_a_link_per_line_list_never_stop(self):
+        from lambda_function import should_stop
+        full = "\n\n".join(f"Project {i} " + words(30) + f" https://x.example/{i}" for i in range(8))
+        for n in range(1, len(full) + 1):
+            assert should_stop(full[:n]) is False, n
+
+    def test_streaming_prefixes_of_prose_with_one_link_stop_past_the_cap(self):
+        from lambda_function import should_stop
+        full = prose(20) + " https://a.example/x\n" + prose(300)
+        stops = [n for n in range(1, len(full) + 1) if should_stop(full[:n])]
+        assert stops and len(full[: stops[0]].split()) == 151
 
 
 class TestTrimToCap:
@@ -245,6 +280,51 @@ class TestTrimRules:
         text = words(100) + " **bold " + words(300)
         out = trim_to_cap(text)
         assert "**" not in out and out.endswith("…")
+
+
+class TestSentenceEndBeforeMarkdownOrQuote:
+    def test_bold_label_case_ends_on_a_sentence_not_an_ellipsis(self):
+        from lambda_function import trim_to_cap
+        text = (
+            "**Storage:** " + prose(100) + " Solar, wind and analytics). **At Clearway** "
+            + " ".join(["more"] * 200)
+        )
+        out = trim_to_cap(text)
+        assert not out.endswith("\u2026")
+        assert out.endswith("analytics).")
+        assert out.count("**") % 2 == 0
+
+    @pytest.mark.parametrize("opener", ["**", "_", "`", '"', "\u201c", "\u2018", "'", "(", "["])
+    def test_each_opener_after_a_sentence_end(self, opener):
+        from lambda_function import trim_to_cap
+        text = words(100) + " done. " + opener + "Then " + words(120)
+        out = trim_to_cap(text)
+        assert out.endswith("done.") and "\u2026" not in out
+
+    def test_a_sentence_end_at_35_percent_is_kept_without_ellipsis(self):
+        from lambda_function import trim_to_cap
+        text = words(52) + " Finished here. " + words(300, "Beta")
+        out = trim_to_cap(text)
+        assert out.endswith("Finished here.") and "\u2026" not in out
+
+    def test_a_sentence_end_at_20_percent_falls_back_to_ellipsis(self):
+        from lambda_function import trim_to_cap
+        text = words(28) + " Finished here. " + words(300, "Beta")
+        out = trim_to_cap(text)
+        assert out.endswith("\u2026") and "Finished here." in out
+
+    @pytest.mark.parametrize("opener", ["**", "_", "(", '"'])
+    def test_abbreviation_before_an_opener_is_not_a_sentence_end(self, opener):
+        from lambda_function import trim_to_cap
+        text = words(100) + " better than vs. " + opener + "Then" + (opener if opener in ("**", "_") else "") + " " + words(100)
+        out = trim_to_cap(text)
+        assert out.endswith("\u2026") and "vs." in out
+
+    def test_cut_never_lands_between_an_opener_and_its_text(self):
+        from lambda_function import trim_to_cap
+        text = words(100) + " done. **" + words(120)
+        out = trim_to_cap(text)
+        assert out.count("**") % 2 == 0 and not out.endswith("**")
 
 
 class TestAppendMissingLink:
