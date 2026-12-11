@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from evals.dataset import CATEGORIES, REPO_ROOT, Case, load_case_source
+from evals.dataset import CATEGORIES, REPO_ROOT, Case, load_judge_knowledge_base
 from evals.graders import count_words, grade_deterministic, judge_answer
 from evals.retrieval import SYSTEM_SPLIT_SENTINEL, ProjectIndex, build_rag_prompt
 
@@ -397,7 +397,7 @@ def run_case(
             messages=case.messages,
             answer=result.answer,
             rubric=case.rubric,
-            source=load_case_source(case, repo_root),
+            knowledge_base=load_judge_knowledge_base(repo_root),
         )
     except Exception as exc:  # noqa: BLE001 - malformed or failed judge is an error
         result.error = _describe(exc)

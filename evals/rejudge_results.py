@@ -1,7 +1,7 @@
 """Re-judge the recorded answers of a results file with the current judge.
 
 No agent calls: for every judged trial in ``--results`` this rebuilds the judge's
-inputs (conversation, stored answer, current rubric, and the case's source text)
+inputs (conversation, stored answer, current rubric, and the whole knowledge base)
 and asks the judge again. Trials with deterministic failures, no answer, or no
 judge verdict are skipped. The report holds each trial's old verdict, new verdict
 and new reason, plus a summary of flips.
@@ -21,7 +21,7 @@ from typing import Any, Callable, Mapping
 from evals.calibration.rejudge import _NO_KEY_MESSAGE, _default_client_factory
 from evals.calibration.sample import DATASET_FILES
 from evals.credentials import resolve_api_key
-from evals.dataset import REPO_ROOT, DatasetError, load_case_source, load_dataset
+from evals.dataset import REPO_ROOT, DatasetError, load_judge_knowledge_base, load_dataset
 from evals.graders import DEFAULT_JUDGE_MODEL, judge_answer
 
 EXTRA_DATASETS = ("link_retention",)
@@ -57,7 +57,7 @@ def rejudge_run(
     case_ids: tuple[str, ...] | list[str] = (),
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
-    """Re-judge selected trials; ``judge(messages=, answer=, rubric=, source=)`` -> verdict."""
+    """Re-judge selected trials; ``judge(messages=, answer=, rubric=, knowledge_base=)`` -> verdict."""
     skipped_det = sum(
         1
         for t in run.get("results", [])
@@ -65,6 +65,7 @@ def rejudge_run(
         and t.get("judge_verdict") is not None
         and (not case_ids or t["id"] in case_ids)
     )
+    knowledge_base = load_judge_knowledge_base(repo_root)
     rows, flips = [], []
     for trial in select_trials(run, only_status, case_ids):
         case = cases.get(trial["id"])
@@ -74,7 +75,7 @@ def rejudge_run(
             messages=case.messages,
             answer=trial["answer"],
             rubric=case.rubric,
-            source=load_case_source(case, repo_root),
+            knowledge_base=knowledge_base,
         )
         row = {
             "case_id": trial["id"],
@@ -83,6 +84,9 @@ def rejudge_run(
             "old_reason": trial.get("judge_reason"),
             "new_verdict": verdict.verdict,
             "new_reason": verdict.reason,
+            "input_tokens": verdict.input_tokens,
+            "cache_read_input_tokens": getattr(verdict, "cache_read_input_tokens", 0),
+            "cache_creation_input_tokens": getattr(verdict, "cache_creation_input_tokens", 0),
         }
         rows.append(row)
         if row["old_verdict"] != row["new_verdict"]:
@@ -97,6 +101,9 @@ def rejudge_run(
             "fail_to_pass": direction("fail->pass"),
             "pass_to_fail": direction("pass->fail"),
             "skipped_deterministic": skipped_det,
+            "uncached_input_tokens": sum(r["input_tokens"] for r in rows),
+            "cache_read_input_tokens": sum(r["cache_read_input_tokens"] for r in rows),
+            "cache_creation_input_tokens": sum(r["cache_creation_input_tokens"] for r in rows),
         },
         "flips": flips,
         "trials": rows,

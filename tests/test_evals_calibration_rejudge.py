@@ -41,7 +41,7 @@ def test_judge_receives_conversation_answer_and_current_rubric(tmp_path):
     _write_results(tmp_path)
     seen = []
 
-    def fake_judge(*, messages, answer, rubric, source=None):
+    def fake_judge(*, messages, answer, rubric, knowledge_base=None):
         seen.append((messages, answer, rubric))
         return JudgeVerdict(verdict="pass", reason="because", input_tokens=1, output_tokens=1)
 
@@ -105,16 +105,15 @@ def test_main_exits_2_without_a_key(tmp_path, capsys):
     assert "no Anthropic API key" in capsys.readouterr().err
 
 
-def test_judge_receives_the_case_source_text(tmp_path):
+def test_judge_receives_the_whole_knowledge_base(tmp_path):
     _write_results(tmp_path)
-    (tmp_path / "kb.md").write_text("KB TEXT", encoding="utf-8")
-    case = _case()
-    case.source = "kb.md"
-    sources = []
+    (tmp_path / "WebContent" / "context").mkdir(parents=True)
+    (tmp_path / "WebContent" / "context" / "kb.md").write_text("KB TEXT", encoding="utf-8")
+    seen = []
 
-    def fake_judge(*, messages, answer, rubric, source=None):
-        sources.append(source)
+    def fake_judge(*, messages, answer, rubric, knowledge_base=None):
+        seen.append(knowledge_base)
         return JudgeVerdict(verdict="pass", reason="r", input_tokens=1, output_tokens=1)
 
-    rejudge.rejudge(KEY, {"setA": [case]}, tmp_path, fake_judge, repo_root=tmp_path)
-    assert sources == ["KB TEXT"]
+    rejudge.rejudge(KEY, {"setA": [_case()]}, tmp_path, fake_judge, repo_root=tmp_path)
+    assert seen == ["=== WebContent/context/kb.md ===\nKB TEXT"]

@@ -237,25 +237,21 @@ def _validate_case(raw: Any, index: int, seen: set[str], repo_root: Path) -> Cas
     )
 
 
-def load_case_source(case: Any, repo_root: Path = REPO_ROOT) -> str | None:
-    """Return the text of a case's ``source`` file(s) for the judge, or None.
+def load_judge_knowledge_base(repo_root: Path = REPO_ROOT) -> str:
+    """Return every ``WebContent/context/*.md`` file as one byte-stable block.
 
-    ``source`` may be one path or a list of paths (joined, each under a
-    ``=== path ===`` header). A source that is set but unreadable raises
-    :class:`DatasetError` rather than silently dropping the grounding.
+    Files are sorted by path, each under a ``=== path ===`` header. This is the
+    same corpus ``scripts/build_knowledge_base.py`` compiles into the agent's
+    knowledge base. Raises :class:`DatasetError` when there is none, so the
+    judge never silently runs without it.
     """
-    source = getattr(case, "source", None)
-    if not source:
-        return None
-    paths = [source] if isinstance(source, str) else list(source)
-    texts: list[str] = []
-    for rel in paths:
-        try:
-            text = (repo_root / rel).read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError) as exc:
-            raise DatasetError(f"{case.id}: cannot read source {rel}: {exc}") from exc
-        texts.append(text if len(paths) == 1 else f"=== {rel} ===\n{text}")
-    return "\n\n".join(texts)
+    files = sorted((repo_root / "WebContent" / "context").glob("*.md"))
+    if not files:
+        raise DatasetError(f"knowledge base not found: no WebContent/context/*.md in {repo_root}")
+    return "\n\n".join(
+        f"=== {path.relative_to(repo_root).as_posix()} ===\n{path.read_text(encoding='utf-8')}"
+        for path in files
+    )
 
 
 def load_dataset(

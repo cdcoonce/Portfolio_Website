@@ -46,10 +46,10 @@ The runner builds the agent as production does (`load_knowledge_base`,
 `build_system_prompt`, `ChatAgent`, `ChatRequest.from_body`) and wraps the client
 in a recording proxy for tokens, stop reason and latency. A case passes when all
 deterministic checks pass and, if it has a rubric, the judge returns `pass`. The
-judge sees the conversation, the answer, the rubric and, for a case with a
-`source`, that file's text as a `<source_material>` block (a claim is "invented"
-only if the source lacks or contradicts it; without a source the judge never fails
-an answer for detail the rubric does not list). It replies with structured JSON; a malformed reply is an `error`, never a pass.
+judge sees the conversation, the answer, the rubric and the whole knowledge base
+(every `WebContent/context/*.md`, as one cached system block). The rubric decides
+what must be in the answer and what fails it; the knowledge base only decides
+whether a claim is "invented". It replies with structured JSON; a malformed reply is an `error`, never a pass.
 An API error on one case is an `error` and the run continues.
 
 Re-judge a recorded run without agent calls:

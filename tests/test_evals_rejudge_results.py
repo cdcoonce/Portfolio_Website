@@ -49,8 +49,8 @@ RUN = {
 def fake_judge(verdicts):
     calls = []
 
-    def judge(*, messages, answer, rubric, source=None):
-        calls.append({"rubric": rubric, "answer": answer, "source": source})
+    def judge(*, messages, answer, rubric, knowledge_base=None):
+        calls.append({"rubric": rubric, "answer": answer, "knowledge_base": knowledge_base})
         return JudgeVerdict(verdicts.get(rubric, "pass"), f"new for {rubric}", 1, 1)
 
     judge.calls = calls
@@ -89,6 +89,9 @@ class TestRejudgeRun:
             "fail_to_pass": 1,
             "pass_to_fail": 0,
             "skipped_deterministic": 1,
+            "uncached_input_tokens": 3,
+            "cache_read_input_tokens": 0,
+            "cache_creation_input_tokens": 0,
         }
 
     def test_pass_to_fail_is_counted(self):
@@ -96,13 +99,14 @@ class TestRejudgeRun:
         out = rr.rejudge_run(RUN, CASES, judge, only_status="pass", case_ids=())
         assert out["summary"]["pass_to_fail"] == 1
 
-    def test_judge_gets_the_stored_answer_and_source_text(self, tmp_path):
-        (tmp_path / "kb.md").write_text("KB", encoding="utf-8")
+    def test_judge_gets_the_stored_answer_and_the_whole_knowledge_base(self, tmp_path):
+        (tmp_path / "WebContent" / "context").mkdir(parents=True)
+        (tmp_path / "WebContent" / "context" / "kb.md").write_text("KB", encoding="utf-8")
         cases = {"a": case("a", "kb.md")}
         judge = fake_judge({})
         run = {"results": [trial("a", 1, "fail", answer="STORED")]}
         rr.rejudge_run(run, cases, judge, only_status="all", case_ids=(), repo_root=tmp_path)
-        assert judge.calls == [{"rubric": "RUBRIC a", "answer": "STORED", "source": "KB"}]
+        assert judge.calls == [{"rubric": "RUBRIC a", "answer": "STORED", "knowledge_base": "=== WebContent/context/kb.md ===\nKB"}]
 
     def test_unknown_case_is_an_error(self):
         with pytest.raises(rr.RejudgeResultsError, match="zzz"):

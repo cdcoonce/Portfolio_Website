@@ -9,7 +9,7 @@ from evals.dataset import (
     CATEGORIES,
     DatasetError,
     count_by_category,
-    load_case_source,
+    load_judge_knowledge_base,
     load_dataset,
 )
 
@@ -368,33 +368,31 @@ class TestCountByCategory:
         assert set(counts) == set(CATEGORIES)
 
 
-class TestLoadCaseSource:
-    def case(self, source):
-        from types import SimpleNamespace
+class TestLoadJudgeKnowledgeBase:
+    def test_all_markdown_files_sorted_by_path_under_headers(self, repo):
+        (repo / "WebContent" / "context").mkdir(parents=True)
+        ctx = repo / "WebContent" / "context"
+        (ctx / "b.md").write_text("BBB")
+        (ctx / "a.md").write_text("AAA")
+        (ctx / "ignore.txt").write_text("NO")
+        text = load_judge_knowledge_base(repo)
+        assert text == (
+            "=== WebContent/context/a.md ===\nAAA\n\n=== WebContent/context/b.md ===\nBBB"
+        )
 
-        return SimpleNamespace(id="fact-x", source=source)
+    def test_is_byte_stable_between_calls(self, repo):
+        (repo / "WebContent" / "context").mkdir(parents=True)
+        (repo / "WebContent" / "context" / "a.md").write_text("AAA")
+        assert load_judge_knowledge_base(repo) == load_judge_knowledge_base(repo)
 
-    def test_no_source_gives_none(self, repo):
-        assert load_case_source(self.case(None), repo) is None
+    def test_no_knowledge_base_fails_loudly(self, tmp_path):
+        with pytest.raises(DatasetError, match="knowledge base"):
+            load_judge_knowledge_base(tmp_path)
 
-    def test_a_readable_source_gives_its_text(self, repo):
-        assert load_case_source(self.case("ctx/bio.md"), repo) == SOURCE_TEXT
-
-    def test_several_files_are_joined_with_their_paths(self, repo):
-        (repo / "ctx" / "two.md").write_text("SECOND")
-        text = load_case_source(self.case(["ctx/bio.md", "ctx/two.md"]), repo)
-        assert SOURCE_TEXT in text and "SECOND" in text
-        assert "ctx/bio.md" in text and "ctx/two.md" in text
-
-    def test_a_set_but_missing_source_fails_loudly(self, repo):
-        with pytest.raises(DatasetError, match="fact-x.*ctx/gone.md"):
-            load_case_source(self.case("ctx/gone.md"), repo)
-
-    def test_every_shipped_source_resolves(self):
+    def test_the_real_knowledge_base_contains_every_case_source(self):
         from evals.calibration.sample import DATASET_FILES
 
-        names = (*DATASET_FILES, "link_retention")
-        for name in names:
+        kb = load_judge_knowledge_base()
+        for name in (*DATASET_FILES, "link_retention"):
             for case in load_dataset(Path("evals") / f"{name}.yaml"):
-                text = load_case_source(case)
-                assert case.source is None or text
+                assert case.source is None or f"=== {case.source} ===" in kb
