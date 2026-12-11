@@ -800,7 +800,11 @@ _CLOSERS = "\"')\\]\u201d\u2019*_`"
 _LIST_ITEM_RE = re.compile(r"^[ \t]*(?:[-*+\u2022\u2013]|\d+[.)])[ \t]+\S", re.MULTILINE)
 _TABLE_ROW_RE = re.compile(r"^[ \t]*\|", re.MULTILINE)
 _URL_THEN_MORE_RE = re.compile(r"https?://[^\n]*\n\s*\S", re.IGNORECASE)
-_SENTENCE_END_RE = re.compile(r"[.!?][" + _CLOSERS + r"]*(?=\s+[A-Z])")
+_URL_LINE_RE = re.compile(r"^.*https?://.*$", re.IGNORECASE | re.MULTILINE)
+_OPENERS = "\"'(\\[\u201c\u2018*_`"
+_SENTENCE_END_RE = re.compile(r"[.!?][" + _CLOSERS + r"]*(?=\s+[" + _OPENERS + r"]*[A-Z])")
+# A sentence end must sit at or beyond this fraction of the 150-word span to be used.
+_MIN_KEPT_FRACTION = 0.3
 _SPAN_END_RE = re.compile(r"[.!?][" + _CLOSERS + r"]*\Z")
 _INITIALS_RE = re.compile(r"(?:[A-Za-z]\.)+")
 _ABBREVIATIONS = frozenset({"vs.", "e.g.", "i.e.", "approx.", "dr.", "mr.", "mrs.", "ms.", "st."})
@@ -825,11 +829,14 @@ def is_list_shaped(text: str) -> bool:
     Fails open (``MAX_TOKENS`` still bounds a list). Any of: one line starting
     with a bullet (``-``, ``*``, ``+``, ``\u2022``, ``\u2013``) or a number
     (``1.`` or ``1)``); one markdown table row (a line starting with ``|``); or
-    an http(s) URL followed later by a newline and more text (a list written as
-    one paragraph per item, each ending in its link).
+    an http(s) URL followed later by a newline and more text, with at least two
+    lines containing a URL (a list written as one paragraph per item, each
+    ending in its link; a single link line inside prose does not exempt it).
     """
     return bool(
-        _LIST_ITEM_RE.search(text) or _TABLE_ROW_RE.search(text) or _URL_THEN_MORE_RE.search(text)
+        _LIST_ITEM_RE.search(text)
+        or _TABLE_ROW_RE.search(text)
+        or (_URL_THEN_MORE_RE.search(text) and len(_URL_LINE_RE.findall(text)) >= 2)
     )
 
 
@@ -860,8 +867,9 @@ def trim_to_cap(text: str) -> str:
 
     The cut is the last sentence end (``.``, ``!`` or ``?``, optionally
     followed by closing quotes, brackets or markdown ``*``, ``_``, backtick,
-    then whitespace and an uppercase letter, or the end of the kept span) in the
-    second half of the span; not after an abbreviation such as ``vs.`` or
+    then whitespace, optional opening markdown, quote or bracket characters, and
+    an uppercase letter, or the end of the kept span) at or beyond
+    ``_MIN_KEPT_FRACTION`` (30%) of the span; not after an abbreviation such as ``vs.`` or
     ``U.S.``, and never inside a decimal or URL (no whitespace follows those
     periods). With none there, the text is cut at a word boundary and ``\u2026``
     is appended. A cut that would leave a markdown link, ``**`` or backtick
@@ -880,7 +888,7 @@ def trim_to_cap(text: str) -> str:
         ends.append(tail.end())
     kept, at_sentence_end = span.rstrip(), False
     for end in sorted(ends, reverse=True):
-        if end * 2 < len(span):
+        if end < len(span) * _MIN_KEPT_FRACTION:
             break
         if not _ends_abbreviation(span, end):
             kept, at_sentence_end = span[:end].rstrip(), True
