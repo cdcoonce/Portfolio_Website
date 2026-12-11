@@ -46,9 +46,15 @@ The runner builds the agent as production does (`load_knowledge_base`,
 `build_system_prompt`, `ChatAgent`, `ChatRequest.from_body`) and wraps the client
 in a recording proxy for tokens, stop reason and latency. A case passes when all
 deterministic checks pass and, if it has a rubric, the judge returns `pass`. The
-judge sees the conversation, the answer and the rubric (not the knowledge base)
-and replies with structured JSON; a malformed reply is an `error`, never a pass.
+judge sees the conversation, the answer, the rubric and, for a case with a
+`source`, that file's text as a `<source_material>` block (a claim is "invented"
+only if the source lacks or contradicts it; without a source the judge never fails
+an answer for detail the rubric does not list). It replies with structured JSON; a malformed reply is an `error`, never a pass.
 An API error on one case is an `error` and the run continues.
+
+Re-judge a recorded run without agent calls:
+`uv run python -m evals.rejudge_results --results evals/results/<file>.json
+[--only-status fail|pass|all] [--case-id ID ...] --out <path>`.
 
 With `--no-judge`, rubrics are ignored and rubric-only cases are `skipped`
 (excluded from the pass rate).

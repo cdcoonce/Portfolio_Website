@@ -237,6 +237,27 @@ def _validate_case(raw: Any, index: int, seen: set[str], repo_root: Path) -> Cas
     )
 
 
+def load_case_source(case: Any, repo_root: Path = REPO_ROOT) -> str | None:
+    """Return the text of a case's ``source`` file(s) for the judge, or None.
+
+    ``source`` may be one path or a list of paths (joined, each under a
+    ``=== path ===`` header). A source that is set but unreadable raises
+    :class:`DatasetError` rather than silently dropping the grounding.
+    """
+    source = getattr(case, "source", None)
+    if not source:
+        return None
+    paths = [source] if isinstance(source, str) else list(source)
+    texts: list[str] = []
+    for rel in paths:
+        try:
+            text = (repo_root / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as exc:
+            raise DatasetError(f"{case.id}: cannot read source {rel}: {exc}") from exc
+        texts.append(text if len(paths) == 1 else f"=== {rel} ===\n{text}")
+    return "\n\n".join(texts)
+
+
 def load_dataset(
     path: Path = DEFAULT_DATASET_PATH, *, repo_root: Path = REPO_ROOT
 ) -> list[Case]:

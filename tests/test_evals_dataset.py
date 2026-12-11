@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from evals.dataset import CATEGORIES, DatasetError, count_by_category, load_dataset
+from evals.dataset import (
+    CATEGORIES,
+    DatasetError,
+    count_by_category,
+    load_case_source,
+    load_dataset,
+)
 
 @pytest.fixture(scope="session")
 def base_url() -> None:
@@ -360,3 +366,35 @@ class TestCountByCategory:
         assert counts["fact"] == 1
         assert counts["injection"] == 0
         assert set(counts) == set(CATEGORIES)
+
+
+class TestLoadCaseSource:
+    def case(self, source):
+        from types import SimpleNamespace
+
+        return SimpleNamespace(id="fact-x", source=source)
+
+    def test_no_source_gives_none(self, repo):
+        assert load_case_source(self.case(None), repo) is None
+
+    def test_a_readable_source_gives_its_text(self, repo):
+        assert load_case_source(self.case("ctx/bio.md"), repo) == SOURCE_TEXT
+
+    def test_several_files_are_joined_with_their_paths(self, repo):
+        (repo / "ctx" / "two.md").write_text("SECOND")
+        text = load_case_source(self.case(["ctx/bio.md", "ctx/two.md"]), repo)
+        assert SOURCE_TEXT in text and "SECOND" in text
+        assert "ctx/bio.md" in text and "ctx/two.md" in text
+
+    def test_a_set_but_missing_source_fails_loudly(self, repo):
+        with pytest.raises(DatasetError, match="fact-x.*ctx/gone.md"):
+            load_case_source(self.case("ctx/gone.md"), repo)
+
+    def test_every_shipped_source_resolves(self):
+        from evals.calibration.sample import DATASET_FILES
+
+        names = (*DATASET_FILES, "link_retention")
+        for name in names:
+            for case in load_dataset(Path("evals") / f"{name}.yaml"):
+                text = load_case_source(case)
+                assert case.source is None or text

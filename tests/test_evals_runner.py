@@ -310,6 +310,35 @@ class TestCaseStatus:
         assert "Google" in result["deterministic_failures"][0]
         assert judge.calls == []
 
+    def test_judge_sees_the_case_source_text(self, tmp_path):
+        (tmp_path / "ctx").mkdir()
+        (tmp_path / "ctx" / "kb.md").write_text("KB-FACT 77% to 80%")
+        judge = judge_saying()
+        evaluate(
+            [make_case(must_include=(), rubric="r", source="ctx/kb.md")],
+            judge=judge,
+            repo_root=tmp_path,
+        )
+        assert "KB-FACT 77% to 80%" in judge.calls[0]["messages"][0]["content"]
+
+    def test_judge_gets_no_source_block_for_a_case_without_one(self):
+        judge = judge_saying()
+        evaluate([make_case(must_include=(), rubric="r")], judge=judge)
+        assert "source_material" not in judge.calls[0]["messages"][0]["content"]
+
+    def test_unreadable_source_is_an_error_never_a_silent_fallback(self, tmp_path):
+        judge = judge_saying()
+        result = only(
+            evaluate(
+                [make_case(must_include=(), rubric="r", source="ctx/gone.md")],
+                judge=judge,
+                repo_root=tmp_path,
+            )
+        )
+        assert result["status"] == "error"
+        assert "ctx/gone.md" in result["error"]
+        assert judge.calls == []
+
     def test_judge_pass_passes(self):
         result = only(evaluate([make_case(must_include=(), rubric="r")]))
         assert result["status"] == "pass"

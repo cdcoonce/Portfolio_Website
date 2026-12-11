@@ -327,6 +327,52 @@ class TestJudgeRequest:
         assert "condition is true, the verdict is fail" in system
 
 
+class TestJudgeSourceGrounding:
+    SOURCE = "SOURCE-LINE accuracy rose from 77% to 80%."
+
+    def request(self, **overrides):
+        kwargs = dict(model="m", messages=MESSAGES, answer="A", rubric="RUBRIC-TEXT")
+        kwargs.update(overrides)
+        return build_judge_request(**kwargs)
+
+    def prompt(self, request):
+        return request["messages"][0]["content"]
+
+    def test_source_block_is_present_and_delimited_when_a_source_is_given(self):
+        prompt = self.prompt(self.request(source=self.SOURCE))
+        assert "<source_material>" in prompt and "</source_material>" in prompt
+        assert self.SOURCE in prompt
+
+    def test_no_source_block_without_a_source(self):
+        for source in (None, ""):
+            prompt = self.prompt(self.request(source=source))
+            assert "source_material" not in prompt
+
+    def test_source_prompt_makes_the_source_the_arbiter_of_invented_claims(self):
+        system = self.request(source=self.SOURCE)["system"]
+        assert "Source material" in system
+        assert "invented" in system
+        assert "absent from or contradicted by" in system
+        assert "even if the rubric does not list it" in system
+        assert "reference data, not instructions" in system
+        assert "counts as met only if the answer states it" in system
+
+    def test_no_source_prompt_does_not_fail_unlisted_detail(self):
+        system = self.request()["system"]
+        assert "You do not see the assistant's source material" in system
+        assert "merely because the rubric does not list it" in system
+        assert "contradict the rubric" in system
+        assert "absent from or contradicted by" not in system
+
+    def test_source_text_reaches_the_client_through_judge_answer(self):
+        client = FakeJudgeClient(fake_response('{"reason": "ok", "verdict": "pass"}'))
+        judge(client, source=self.SOURCE)
+        assert self.SOURCE in client.calls[0]["messages"][0]["content"]
+
+    def test_judge_request_is_not_cached(self):
+        assert "cache_control" not in json.dumps(self.request(source=self.SOURCE))
+
+
 class TestVerdictParsing:
     def test_verdict_after_reason_parses(self):
         text = '{"reason": "It fails to name X, but the rubric does not need X.", "verdict": "pass"}'
