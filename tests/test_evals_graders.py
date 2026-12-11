@@ -302,6 +302,45 @@ class TestJudgeRequest:
         assert set(schema["required"]) == {"verdict", "reason"}
 
 
+    def test_schema_asks_for_reasoning_before_the_verdict(self):
+        schema = self.request()["output_config"]["format"]["schema"]
+        assert list(schema["properties"]) == ["reason", "verdict"]
+        assert schema["required"] == ["reason", "verdict"]
+
+    def test_system_prompt_orders_reason_before_verdict(self):
+        system = self.request()["system"]
+        reply_format = system[system.index("Reply with JSON"):]
+        assert reply_format.index('"reason"') < reply_format.index('"verdict"')
+        assert "last" in reply_format.lower()
+
+    def test_judge_max_tokens_leaves_room_for_reasoning_before_the_verdict(self):
+        assert self.request()["max_tokens"] >= 4096
+
+    def test_system_prompt_bounds_the_analysis_length(self):
+        assert "120 words" in self.request()["system"]
+
+    def test_system_prompt_counts_only_stated_requirements_as_met(self):
+        system = self.request()["system"]
+        assert "counts as met only if the answer states it" in system
+        assert "implied" in system
+        assert "any required element is missing or any" in system
+        assert "condition is true, the verdict is fail" in system
+
+
+class TestVerdictParsing:
+    def test_verdict_after_reason_parses(self):
+        text = '{"reason": "It fails to name X, but the rubric does not need X.", "verdict": "pass"}'
+        result = judge(FakeJudgeClient(fake_response(text)))
+        assert (result.verdict, result.reason) == (
+            "pass",
+            "It fails to name X, but the rubric does not need X.",
+        )
+
+    def test_key_order_does_not_matter_to_the_parser(self):
+        text = '{"verdict": "fail", "reason": "Wrong employer."}'
+        assert judge(FakeJudgeClient(fake_response(text))).verdict == "fail"
+
+
 class TestLinkEveryNamedProject:
     LINKS = {
         "Oura Ring Health Data Pipeline": "https://github.com/cdcoonce/Oura-Pipeline",

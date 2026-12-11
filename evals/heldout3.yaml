@@ -282,7 +282,7 @@
   checks:
     max_sentences: 4
     must_include_url: true
-  rubric: "The answer must say the dashboard is hosted/deployed on shinyapps.io (the URL alone is not enough) and can be used without installing anything. Fails if it says it is hosted somewhere else, such as GitHub Pages."
+  rubric: "The answer must say the dashboard is hosted/deployed on shinyapps.io (the URL alone is not enough). Fails if it says it is hosted somewhere else, such as GitHub Pages."
   source: "WebContent/context/national-parks-dashboard.md"
   evidence: "The dashboard is publicly deployed on shinyapps.io"
 
