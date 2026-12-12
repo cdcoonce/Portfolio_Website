@@ -479,8 +479,13 @@ QUERY_PROJECTS_DESCRIPTION = (
     "url. count is the number of matches before limit is applied; returned is how "
     "many projects are listed. If the result has unknown_tool, valid_types or "
     "valid_statuses, the value you passed matched nothing: correct it or answer from "
-    "the prompt."
+    "the prompt. When the user names specific projects and asks to compare them, or "
+    "asks about a project's tech stack, call this tool with titles set to those "
+    "projects' exact titles from the Project Index. Each project then also has its "
+    "technologies: state a project's stack only from the technologies returned for "
+    "that project. A title in unknown_titles matched no project."
 )
+_MAX_TITLES = 5
 _MAX_TOOL_ARG_CHARS = 80
 _MAX_TYPE_ARG_CHARS = 200
 _MAX_LOGGED_TOOL_NAME = 64
@@ -521,6 +526,7 @@ def query_projects(
     month: int | None = None,
     sort: str = "date_desc",
     limit: int | None = None,
+    titles: list[str] | None = None,
     tool_names: list[str] | None = None,
 ) -> dict[str, Any]:
     """Filter and sort projects exactly; the deterministic half of the query tool.
@@ -548,6 +554,10 @@ def query_projects(
         One of ``QUERY_SORTS``.
     limit : int | None
         Positive maximum number of projects to list.
+    titles : list[str] | None
+        Project titles, matched exactly on the canonical title but ignoring
+        case and surrounding whitespace. When given, each listed project also
+        carries its ``technologies``.
     tool_names : list[str] | None
         The tool vocabulary (``build_tool_vocabulary``); None skips the check.
 
@@ -555,8 +565,8 @@ def query_projects(
     -------
     dict
         ``count`` (matches before ``limit``), ``returned``, ``projects``, plus
-        ``unknown_tool``, ``valid_types`` or ``valid_statuses`` when the value
-        supplied matched nothing known.
+        ``unknown_tool``, ``valid_types``, ``valid_statuses`` or
+        ``unknown_titles`` when the value supplied matched nothing known.
 
     Raises
     ------
@@ -591,9 +601,19 @@ def query_projects(
     }:
         extras["valid_statuses"] = _distinct_values(projects, "status")
 
+    wanted_titles: set[str] | None = None
+    if titles is not None:
+        wanted_titles = {_fold(t) for t in titles}
+        known = {_fold(p.get("title")) for p in projects}
+        unknown = [t for t in titles if _fold(t) not in known]
+        if unknown:
+            extras["unknown_titles"] = unknown
+
     matched: list[tuple[dict, tuple[int, int] | None]] = []
     for project in [] if unknown_tool else projects:
         when = _project_month(project)
+        if wanted_titles is not None and _fold(project.get("title")) not in wanted_titles:
+            continue
         if pattern is not None and not _names_tool(project, pattern):
             continue
         if project_type is not None and _fold(project.get("type")) != _fold(project_type):
@@ -610,20 +630,24 @@ def query_projects(
 
     matched.sort(key=_query_sort_key(sort))
     listed = matched if limit is None else matched[:limit]
+    entries = [
+        {
+            "title": p.get("title", ""),
+            "date": p.get("date", ""),
+            "type": p.get("type", ""),
+            "status": p.get("status", ""),
+            "featured": bool(p.get("featured")),
+            "url": p.get("url", ""),
+        }
+        for p, _ in listed
+    ]
+    if titles is not None:
+        for entry, (p, _) in zip(entries, listed):
+            entry["technologies"] = list(p.get("technologies", []))
     return {
         "count": len(matched),
         "returned": len(listed),
-        "projects": [
-            {
-                "title": p.get("title", ""),
-                "date": p.get("date", ""),
-                "type": p.get("type", ""),
-                "status": p.get("status", ""),
-                "featured": bool(p.get("featured")),
-                "url": p.get("url", ""),
-            }
-            for p, _ in listed
-        ],
+        "projects": entries,
         **extras,
     }
 
@@ -631,8 +655,8 @@ def query_projects(
 def build_query_projects_tool(projects: list[dict]) -> dict[str, Any]:
     """The Anthropic tool definition for ``query_projects``.
 
-    The ``project_type`` and ``status`` enums list the values present in
-    ``projects``, in first-appearance order, so the definition is stable
+    The ``project_type`` and ``status`` enums, and the ``titles`` item enum, list
+    the values present in ``projects``, in first-appearance order, so the definition is stable
     across requests (it sits before the cached system block).
     """
     return {
@@ -678,6 +702,13 @@ def build_query_projects_tool(projects: list[dict]) -> dict[str, Any]:
                     "type": "integer",
                     "minimum": 1,
                     "description": "Maximum number of projects to list.",
+                },
+                "titles": {
+                    "type": "array",
+                    "maxItems": _MAX_TITLES,
+                    "items": {"type": "string", "enum": _distinct_values(projects, "title")},
+                    "description": "Exact project titles to look up, 1 to 5. Each "
+                    "returned project then includes its technologies.",
                 },
             },
         },
@@ -725,6 +756,12 @@ _QUERY_ARGS: dict[str, tuple[Callable[[Any], bool], str]] = {
     "month": (lambda v: _is_int(v) and 1 <= v <= 12, "an integer from 1 to 12"),
     "sort": (lambda v: isinstance(v, str) and v in QUERY_SORTS, "a listed sort name"),
     "limit": (lambda v: _is_int(v) and v >= 1, "a positive integer"),
+    "titles": (
+        lambda v: isinstance(v, list)
+        and 1 <= len(v) <= _MAX_TITLES
+        and all(_text_arg(_MAX_TYPE_ARG_CHARS)(t) for t in v),
+        "a list of 1 to 5 project titles",
+    ),
 }
 
 

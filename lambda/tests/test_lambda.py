@@ -2238,7 +2238,8 @@ class TestQueryToolDefinition:
         assert schema["type"] == "object"
         assert schema["additionalProperties"] is False
         assert set(schema["properties"]) == {
-            "tool", "project_type", "status", "featured", "year", "month", "sort", "limit"}
+            "tool", "project_type", "status", "featured", "year", "month", "sort", "limit",
+            "titles"}
 
     def test_sort_enum_and_data_derived_type_and_status_enums(self):
         props = self._tool()["input_schema"]["properties"]
@@ -2308,6 +2309,66 @@ class TestExecuteQueryProjects:
         outcome = self._run({"tool": "NotARealTool"})
         assert outcome.is_error is False
         assert json.loads(outcome.content)["unknown_tool"] == "NotARealTool"
+
+
+class TestQueryProjectsByTitle:
+    def test_matches_case_insensitively_and_trimmed(self):
+        result = _query(titles=["  alpha ", "BRAVO"])
+        assert sorted(_titles(result)) == ["Alpha", "Bravo"]
+        assert result["count"] == 2
+
+    def test_combines_with_other_filters_by_and(self):
+        result = _query(titles=["Alpha", "Bravo", "Charlie"], featured=True)
+        assert sorted(_titles(result)) == ["Alpha", "Charlie"]
+
+    def test_projects_carry_technologies_only_when_titles_given(self):
+        with_titles = _query(titles=["Alpha"])
+        assert with_titles["projects"][0]["technologies"] == ["**Data:** Python, Pandas"]
+        assert all("technologies" not in p for p in _query()["projects"])
+
+    def test_unmatched_titles_are_listed_not_raised(self):
+        result = _query(titles=["Alpha", "Nope"])
+        assert _titles(result) == ["Alpha"]
+        assert result["unknown_titles"] == ["Nope"]
+
+    def test_no_unknown_titles_key_when_all_match(self):
+        assert "unknown_titles" not in _query(titles=["Alpha"])
+        assert "unknown_titles" not in _query()
+
+
+class TestQueryToolTitlesArgument:
+    def _tool(self):
+        from lambda_function import build_query_projects_tool
+        return build_query_projects_tool(QP_PROJECTS)
+
+    def test_schema_has_title_enum_in_first_appearance_order_and_max_items(self):
+        titles = self._tool()["input_schema"]["properties"]["titles"]
+        assert titles["type"] == "array"
+        assert titles["maxItems"] == 5
+        assert titles["items"]["enum"] == [p["title"] for p in QP_PROJECTS]
+
+    def test_description_tells_the_model_to_use_titles_for_comparisons(self):
+        text = self._tool()["description"]
+        assert "titles" in text and "technologies" in text
+
+    @pytest.mark.parametrize("raw", [
+        {"titles": "Alpha"}, {"titles": None}, {"titles": {}}, {"titles": []},
+        {"titles": ["a"] * 6}, {"titles": [1]}, {"titles": [None]}, {"titles": [""]},
+        {"titles": ["x" * 500]}, {"titles": ["Alpha", 2]},
+    ])
+    def test_invalid_titles_are_an_error_not_an_exception(self, raw):
+        from lambda_function import execute_query_projects
+        outcome = execute_query_projects(QP_PROJECTS, QP_TOOLS, raw)
+        assert outcome.is_error is True and outcome.validated is None
+        assert 0 < len(outcome.content) <= 120
+
+    def test_valid_titles_run_and_report_unknown_ones(self):
+        from lambda_function import execute_query_projects
+        outcome = execute_query_projects(QP_PROJECTS, QP_TOOLS, {"titles": ["alpha", "Zulu"]})
+        data = json.loads(outcome.content)
+        assert outcome.is_error is False
+        assert data["projects"][0]["technologies"] == ["**Data:** Python, Pandas"]
+        assert data["unknown_titles"] == ["Zulu"]
 
 
 # --- ChatAgent tool-use loop --------------------------------------------------
