@@ -9,7 +9,7 @@
 
 ## Summary
 
-A data engineering and econometrics project that quantifies the relationship between housing costs, commute time, transit access, and employment geography across nine U.S. metropolitan areas. Charles built the entire system end-to-end: a reproducible pipeline joining seven data sources into ZCTA-level datasets (1,503 ZIP-code areas cross-sectionally, plus a 102,773-row monthly rent panel spanning 138 months from 2015 through mid-2026), and a four-question statistical analysis that culminates in a panel fixed-effects study of whether COVID repriced the commute gradient. The headline result: where repricing happened, it favored the periphery — long-commute, low-job-access areas gained rent relative to job-rich cores — and it did not reverse in the return-to-office era.
+A data engineering and econometrics project that quantifies the relationship between housing costs, commute time, transit access, and employment geography across nine U.S. metropolitan areas. Charles built the entire system end-to-end: a reproducible pipeline joining seven data sources into two separate ZCTA-level datasets (a cross-sectional dataset of 1,503 ZIP-code areas with one row per area, and a separate monthly rent panel of 102,773 rows that tracks 1,295 ZIP-code areas over 138 months from 2015 through mid-2026), and a four-question statistical analysis that culminates in a panel fixed-effects study of whether COVID repriced the commute gradient. The headline result: where repricing happened, it favored the periphery — long-commute, low-job-access areas gained rent relative to job-rich cores — and it did not reverse in the return-to-office era.
 
 ## Business Problem
 
