@@ -794,6 +794,11 @@ class TestRepairMissingLink:
         text = "Projects:\n- The Oura Ring Health Data Pipeline\n- Portfolio Website"
         assert self._repair(text, "List projects") == text
 
+    def test_leaves_an_answer_that_names_two_projects(self):
+        titles = [p["title"] for p in REPAIR_KB["projects"][:2]]
+        text = f"Two projects qualify: {titles[0]} and {titles[1]}."
+        assert self._repair(text, "Which projects qualify?") == text
+
     def test_skips_a_url_already_given_earlier_in_the_conversation(self):
         earlier = f"It is the Oura Ring Health Data Pipeline: {OURA_URL}"
         assert self._repair(OURA_ANSWER, "Tell me about Oura", earlier, "More detail?") == OURA_ANSWER

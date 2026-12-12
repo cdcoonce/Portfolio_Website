@@ -1020,16 +1020,28 @@ def append_missing_link(text: str, projects: list[dict], user_message: str = "")
     return f"{text} {url}" if url else text
 
 
+def _titles_named(text: str, projects: list[dict]) -> int:
+    """How many distinct project titles occur in ``text`` as whole words."""
+    haystack = " " + " ".join(_link_tokens(text)) + " "
+    named = set()
+    for project in projects:
+        tokens = _link_tokens(str(project.get("title", "")))
+        if tokens and " " + " ".join(tokens) + " " in haystack:
+            named.add(" ".join(tokens))
+    return len(named)
+
+
 def repair_missing_link(text: str, projects: list[dict], messages: list[dict[str, str]]) -> str:
     """Append a project link to a final answer that lacks one, conservatively.
 
     ``messages`` is the conversation the answer replies to (last one the user's
     question). The text is returned unchanged when it already has an http(s)
-    URL, is list-shaped, no project clearly fits (:func:`_pick_link`, strict), or
+    URL, is list-shaped, names two or more projects (one link would point at
+    only the first), no project clearly fits (:func:`_pick_link`, strict), or
     the chosen URL already appears in an earlier message of the conversation (a
     follow-up need not repeat a link given before).
     """
-    if _URL_RE.search(text) or is_list_shaped(text):
+    if _URL_RE.search(text) or is_list_shaped(text) or _titles_named(text, projects) >= 2:
         return text
     question = messages[-1]["content"] if messages else ""
     url = _pick_link(text, projects, question, strict=True)
