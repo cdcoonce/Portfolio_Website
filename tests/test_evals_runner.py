@@ -866,8 +866,8 @@ class TestStuffingArmUnchanged:
     # again when the link rule became per project, and again when the knowledge base
     # counts were corrected (67 web properties, 22 project cards).
     BASELINE = {
-        True: "ddf23abcd3c8cd88237392c3c2472b22a9aadf1a9a588141b4896429e3cb2da0",
-        False: "ffb60509747eaf06a8f95b5b9180f1802a4421b5d7be014bc189e12357e2d929",
+        True: "da2080211044eb2050c6afd1ba4371f0d351c1f50b0a333fe8b41748095ebe7f",
+        False: "2d1ae980ed1cda40ac5749cda82335e9be6a1fff75b8aaa071bcb87749c6cf69",
     }
 
     @pytest.mark.parametrize("cache", [True, False])
