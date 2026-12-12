@@ -453,7 +453,7 @@ def run_evaluation(
     prompt_caching: bool = True,
     arm: str = DEFAULT_ARM,
     top_k: int = DEFAULT_TOP_K,
-    length_cap: bool = True,
+    length_cap: bool = False,
     repo_root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
     """Run cases sequentially through the production agent and grade them.
@@ -487,7 +487,7 @@ def run_evaluation(
     top_k : int
         Projects retrieved per question on the RAG arms (at least 1).
     length_cap : bool
-        Tools arm only (default True, as in production): the agent streams and
+        Tools arm only (default False, as in production, where the cap is off): the agent streams and
         stops non-list answers over the word cap. Other arms never use it, so
         their requests stay as pinned.
 

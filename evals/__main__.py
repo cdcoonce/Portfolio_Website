@@ -61,10 +61,15 @@ def _build_parser() -> argparse.ArgumentParser:
         "tools: the stuffing prompt plus the query_projects tool",
     )
     parser.add_argument(
+        "--length-cap",
+        action="store_true",
+        help="tools arm only: turn on the server-side length cap (default: off, as in "
+        "production); the other arms never use it",
+    )
+    parser.add_argument(
         "--no-length-cap",
         action="store_true",
-        help="tools arm only: turn off the server-side length cap the production agent "
-        "uses (default: on, as in production); the other arms never use it",
+        help="no-op kept for old commands: the cap is already off by default",
     )
     parser.add_argument(
         "--top-k",
@@ -193,7 +198,7 @@ def main(
         prompt_caching=not args.no_cache,
         arm=args.arm,
         top_k=args.top_k,
-        length_cap=not args.no_length_cap,
+        length_cap=args.length_cap,
     )
     path = write_results(run, results_dir)
     print(format_summary(run))

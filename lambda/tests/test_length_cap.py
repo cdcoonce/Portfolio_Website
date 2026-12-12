@@ -694,19 +694,23 @@ class TestMidStreamTransportErrors:
 
 
 class TestLengthCapSwitch:
-    @pytest.mark.parametrize("value", ["0", "false", "OFF", " no "])
+    @pytest.mark.parametrize("value", ["0", "false", "OFF", " no ", "", "anything", "2"])
     def test_off_values(self, value):
         from lambda_function import length_cap_enabled_from_env
         assert length_cap_enabled_from_env({"CHAT_LENGTH_CAP_ENABLED": value}) is False
 
-    @pytest.mark.parametrize("value", ["1", "true", "on", "", "anything"])
+    @pytest.mark.parametrize("value", ["1", "true", "on", "yes", "TRUE", "On", " Yes "])
     def test_on_values(self, value):
         from lambda_function import length_cap_enabled_from_env
         assert length_cap_enabled_from_env({"CHAT_LENGTH_CAP_ENABLED": value}) is True
 
-    def test_default_is_on(self):
+    def test_default_is_off(self):
         from lambda_function import length_cap_enabled_from_env
-        assert length_cap_enabled_from_env({}) is True
+        assert length_cap_enabled_from_env({}) is False
+
+    def test_max_tokens_is_a_runaway_stop(self):
+        import lambda_function
+        assert lambda_function.MAX_TOKENS == 2048
 
     def _default_agent(self, monkeypatch, value):
         import lambda_function
@@ -721,13 +725,13 @@ class TestLengthCapSwitch:
         lambda_function.create_default_agent().respond(_req())
         return client
 
-    def test_production_default_streams(self, monkeypatch):
+    def test_production_default_does_not_stream(self, monkeypatch):
         client = self._default_agent(monkeypatch, None)
-        assert len(client.stream_calls) == 1 and client.create_calls == []
-
-    def test_the_switch_turns_it_off(self, monkeypatch):
-        client = self._default_agent(monkeypatch, "0")
         assert client.stream_calls == [] and len(client.create_calls) == 1
+
+    def test_the_switch_turns_it_on(self, monkeypatch):
+        client = self._default_agent(monkeypatch, "1")
+        assert len(client.stream_calls) == 1 and client.create_calls == []
 
 
 class TestChatLogLengthCapped:

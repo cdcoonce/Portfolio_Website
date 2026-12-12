@@ -20,7 +20,7 @@ uv run python -m evals --dry-run --arm rag --retrieval-report   # free retrieval
 Flags: `--only <category>`, `--case <id>`, `--trials N`, `--judge-model <id>`
 (default `claude-sonnet-5-5`), `--no-judge`, `--dry-run`, `--min-pass <fraction>`
 (applies to the case-trial pass rate), `--control <no-kb|no-instructions>`,
-`--no-cache` (see Prompt caching), `--no-length-cap` (tools arm, see Length cap), `--arm <stuffing|rag|rag-index|tools>`, `--top-k <N>`,
+`--no-cache` (see Prompt caching), `--length-cap` (tools arm, see Length cap), `--arm <stuffing|rag|rag-index|tools>`, `--top-k <N>`,
 `--dataset <path>` (default `evals/golden.yaml`), `--retrieval-report` (see Retrieval arms).
 
 Exit codes: 0 ok, 1 pass rate below `--min-pass`, 2 usage, dataset or key error.
@@ -131,13 +131,15 @@ Production offers the tool unless the Lambda env var `CHAT_TOOLS_ENABLED` is `0`
 
 ### Length cap
 
-Production also streams the model call and enforces the answer length in code
-(`CHAT_LENGTH_CAP_ENABLED`, on unless `0`, `false`, `off` or `no`): a non-list
+Production can stream the model call and enforce the answer length in code. The
+cap is off by default (`CHAT_LENGTH_CAP_ENABLED`, on only for `1`, `true`, `on` or
+`yes`), so answers are complete; `MAX_TOKENS = 2048` is only a runaway stop. When on, a non-list
 answer over `LENGTH_CAP_WORDS = 150` words stops generation, is trimmed to a
 sentence end, gets its project link appended if the trim lost it, and ends the
 turn with `stop_reason` `length_cap`. Lists (two or more bullet or numbered lines)
 are never capped. The tools arm builds the agent as production does, so the cap is
-on; `--no-length-cap` turns it off for a comparison. The other arms never use it
+off; `--length-cap` turns it on for a comparison (`--no-length-cap` is accepted as a
+no-op for old commands). The other arms never use it
 (their requests stay as pinned). Each trial records `length_capped`, the run
 records `length_cap`, and the summary prints `length cap: on; capped trials=k/N`.
 Lists are detected generously (fail open): one bullet or numbered line, one
