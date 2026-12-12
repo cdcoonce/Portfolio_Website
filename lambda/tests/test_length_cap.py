@@ -754,3 +754,169 @@ class TestChatLogLengthCapped:
 
     def test_never_logs_the_answer(self):
         assert "PLANTED-ANSWER" not in json.dumps(self._log(length_capped=True))
+
+
+# ------------------------------------------------- repairing a missing link
+
+REPAIR_KB = {
+    "projects": [
+        {"title": "Oura Ring Health Data Pipeline", "url": "https://github.com/x/Oura"},
+        {"title": "Housing Affordability & Commute Trade-Off Analysis", "url": "https://housing.example"},
+        {"title": "Portfolio Website", "url": "https://charleslikesdata.com"},
+    ],
+    "skills": [],
+}
+OURA_URL = "https://github.com/x/Oura"
+HOUSING_URL = "https://housing.example"
+OURA_ANSWER = "The Oura Ring Health Data Pipeline loads daily readings into Snowflake."
+
+
+def _msgs(*contents):
+    roles = ("user", "assistant")
+    return [{"role": roles[i % 2], "content": c} for i, c in enumerate(contents)]
+
+
+class TestRepairMissingLink:
+    def _repair(self, text, *contents):
+        from lambda_function import repair_missing_link
+        return repair_missing_link(text, REPAIR_KB["projects"], _msgs(*contents))
+
+    def test_appends_the_url_of_a_project_named_in_the_answer(self):
+        assert self._repair(OURA_ANSWER, "How does the Oura pipeline work?") == (
+            f"{OURA_ANSWER} {OURA_URL}")
+
+    def test_leaves_an_answer_that_already_has_a_url(self):
+        text = f"{OURA_ANSWER} See https://example.com/other."
+        assert self._repair(text, "Tell me about Oura") == text
+
+    def test_leaves_a_list_shaped_answer(self):
+        text = "Projects:\n- The Oura Ring Health Data Pipeline\n- Portfolio Website"
+        assert self._repair(text, "List projects") == text
+
+    def test_skips_a_url_already_given_earlier_in_the_conversation(self):
+        earlier = f"It is the Oura Ring Health Data Pipeline: {OURA_URL}"
+        assert self._repair(OURA_ANSWER, "Tell me about Oura", earlier, "More detail?") == OURA_ANSWER
+
+    def test_a_url_given_earlier_for_another_project_does_not_block(self):
+        earlier = f"Housing Affordability & Commute: {HOUSING_URL}"
+        assert self._repair(OURA_ANSWER, "Housing?", earlier, "And Oura?") == (
+            f"{OURA_ANSWER} {OURA_URL}")
+
+    def test_word_match_needs_two_distinctive_words_from_answer_and_question(self):
+        answer = "The commute gradient reversed after the pandemic, favoring the periphery."
+        assert self._repair(answer, "Explain the housing affordability commute findings") == (
+            f"{answer} {HOUSING_URL}")
+
+    def test_one_shared_word_is_not_enough(self):
+        answer = "I only discuss Charles's work, and cannot help with that."
+        assert self._repair(answer, "Write a housing script") == answer
+        answer = "Charles used Oura data for sleep tracking."
+        assert self._repair(answer, "What is a good bedtime?") == answer
+
+    def test_portfolio_and_website_alone_never_match_a_project(self):
+        answer = "That is outside the scope of this portfolio."
+        assert self._repair(answer, "Write a website scraper") == answer
+
+    def test_the_word_match_needs_a_word_from_the_answer_itself(self):
+        answer = "I do not have that information."
+        assert self._repair(answer, "What was the housing affordability commute result?") == answer
+
+
+def _plain_agent(client, **kwargs):
+    from lambda_function import ChatAgent
+    return ChatAgent(client=client, system_prompt="SYS", knowledge_base=REPAIR_KB, **kwargs)
+
+
+def _ask(*contents):
+    from lambda_function import ChatRequest
+    return ChatRequest(_msgs(*contents))
+
+
+class TestAgentRepairsMissingLink:
+    def test_plain_path_with_the_cap_off_appends_the_link(self):
+        client = StreamingFakeClient(([], text_response(OURA_ANSWER)))
+        reply = _plain_agent(client).respond(_ask("How does the Oura pipeline work?"))
+        assert reply.text == f"{OURA_ANSWER} {OURA_URL}"
+        assert reply.link_repaired is True and reply.length_capped is False
+        assert client.stream_calls == []
+
+    def test_plain_path_repairs_with_the_default_bundled_knowledge_base(self):
+        from lambda_function import ChatAgent
+        client = StreamingFakeClient(([], text_response("The Portfolio Website runs on Astro.")))
+        reply = ChatAgent(client=client, system_prompt="SYS").respond(_ask("Hi"))
+        assert reply.link_repaired is True and "https://" in reply.text
+
+    def test_tool_loop_final_answer_is_repaired(self):
+        from lambda_function import QUERY_PROJECTS_TOOL_NAME
+        use = tool_use_response(("t1", QUERY_PROJECTS_TOOL_NAME, {"year": 2026}))
+        client = StreamingFakeClient(([], use), ([], text_response(OURA_ANSWER)))
+        reply = _plain_agent(client, tools_enabled=True).respond(_ask("What is from 2026?"))
+        assert reply.text == f"{OURA_ANSWER} {OURA_URL}"
+        assert reply.link_repaired is True and reply.model_calls == 2
+
+    def test_tool_loop_with_the_cap_on_repairs_a_short_final_answer(self):
+        client = StreamingFakeClient((OURA_ANSWER.split(" "), text_response(OURA_ANSWER)))
+        reply = _plain_agent(client, length_cap_enabled=True, tools_enabled=True).respond(
+            _ask("How does the Oura pipeline work?"))
+        assert reply.text == f"{OURA_ANSWER} {OURA_URL}" and reply.link_repaired is True
+        assert reply.length_capped is False
+
+    def test_an_answer_with_a_url_is_untouched(self):
+        text = f"{OURA_ANSWER} {OURA_URL}"
+        reply = _plain_agent(StreamingFakeClient(([], text_response(text)))).respond(
+            _ask("Oura?"))
+        assert reply.text == text and reply.link_repaired is False
+
+    def test_a_list_shaped_answer_is_untouched(self):
+        text = "Projects:\n- The Oura Ring Health Data Pipeline\n- Portfolio Website"
+        reply = _plain_agent(StreamingFakeClient(([], text_response(text)))).respond(
+            _ask("List them"))
+        assert reply.text == text and reply.link_repaired is False
+
+    def test_a_follow_up_does_not_repeat_a_link_given_earlier(self):
+        client = StreamingFakeClient(([], text_response(OURA_ANSWER)))
+        reply = _plain_agent(client).respond(_ask(
+            "Oura?", f"The Oura Ring Health Data Pipeline: {OURA_URL}", "More detail?"))
+        assert reply.text == OURA_ANSWER and reply.link_repaired is False
+
+    def test_a_follow_up_naming_a_new_project_still_gets_its_link(self):
+        client = StreamingFakeClient(([], text_response(OURA_ANSWER)))
+        reply = _plain_agent(client).respond(_ask(
+            "Housing?", f"Housing Affordability & Commute: {HOUSING_URL}", "And the Oura one?"))
+        assert reply.text == f"{OURA_ANSWER} {OURA_URL}" and reply.link_repaired is True
+
+    def test_no_match_leaves_the_answer_alone(self):
+        reply = _plain_agent(StreamingFakeClient(([], text_response("Sorry, no.")))).respond(
+            _ask("Write me a poem"))
+        assert reply.text == "Sorry, no." and reply.link_repaired is False
+
+    def test_the_capped_path_still_appends_exactly_once(self):
+        reply = _agent(_long_prose_client()).respond(_req())
+        assert reply.length_capped is True and reply.link_repaired is True
+        assert reply.text.count("https://charleslikesdata.com") == 1
+        assert reply.text.count("http") == 1
+
+    def test_a_capped_answer_with_no_match_is_not_marked_repaired(self):
+        text = "Nothing relevant. " + prose(300)
+        client = StreamingFakeClient((chunked(text), text_response(text)))
+        reply = _agent(client).respond(_ask("hello there"))
+        assert reply.length_capped is True and reply.link_repaired is False
+        assert "http" not in reply.text
+
+
+class TestChatLogLinkRepaired:
+    def _log(self, **fields):
+        from lambda_function import ChatReply, build_chat_log
+        base = dict(text="PLANTED-ANSWER", model="m", stop_reason="end_turn", input_tokens=1,
+                    output_tokens=1, cache_read_input_tokens=0, cache_creation_input_tokens=0)
+        base.update(fields)
+        return build_chat_log(status=200, outcome="ok", latency_ms=1, request_id="r",
+                              request=_req(), reply=ChatReply(**base))
+
+    def test_records_the_flag_next_to_length_capped(self):
+        assert self._log(link_repaired=True)["link_repaired"] is True
+        record = self._log()
+        assert record["link_repaired"] is False and record["length_capped"] is False
+
+    def test_never_logs_the_answer(self):
+        assert "PLANTED-ANSWER" not in json.dumps(self._log(link_repaired=True))
