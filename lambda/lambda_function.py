@@ -858,6 +858,7 @@ _LINK_STOPWORDS = frozenset(
         "analysis", "analytics", "project", "projects", "data", "pipeline", "dashboard",
         "with", "using", "from", "that", "this", "their", "model", "models", "report",
         "trade", "google",  # "trade-off" and the employer-side "Google Analytics" turn up in non-project answers
+        "portfolio", "website",  # every refusal and off-topic request says them; the title match still finds the project
     }
 )
 
@@ -952,20 +953,20 @@ def _link_tokens(text: str) -> list[str]:
     return re.findall(r"[^\W_]+", text.lower().replace("&", " and "))
 
 
-def append_missing_link(text: str, projects: list[dict], user_message: str = "") -> str:
-    """Append a project's URL to ``text`` when it has none and one clearly fits.
+def _pick_link(
+    text: str, projects: list[dict], user_message: str = "", *, strict: bool = False
+) -> str | None:
+    """The URL of the one project that clearly fits ``text``, else None.
 
-    Only projects with an http(s) URL are considered. First, a project whose
-    title occurs in ``text`` as whole words (case-insensitive, ``&`` equals
-    ``and``, punctuation and spacing ignored); the earliest wins, then the
-    longest title. Otherwise the project sharing the most distinctive title
-    words (4+ letters, not generic like "analysis" or "data") with ``text`` plus
-    ``user_message``, if it strictly beats every other project. If neither
-    finds one, ``text`` is returned unchanged (a wrong link is worse than none),
-    as it is when ``text`` already contains an http(s) URL.
+    First, a project whose title occurs in ``text`` as whole words
+    (case-insensitive, ``&`` equals ``and``, punctuation and spacing ignored);
+    the earliest wins, then the longest title. Otherwise the project sharing the
+    most distinctive title words (4+ letters, not generic like "analysis" or
+    "data") with ``text`` plus ``user_message``, if it strictly beats every other
+    project. ``strict`` tightens that word match: the winner must share at least
+    two distinctive words, at least one with ``text`` and at least one with
+    ``user_message``. Only projects with an http(s) URL are considered.
     """
-    if _URL_RE.search(text):
-        return text
     candidates = [
         (str(p.get("title", "")), str(p["url"]).strip())
         for p in projects
@@ -984,21 +985,57 @@ def append_missing_link(text: str, projects: list[dict], user_message: str = "")
         if best is None or candidate < best:
             best = candidate
     if best is not None:
-        return f"{text} {best[2]}"
-    seen = set(_link_tokens(text)) | set(_link_tokens(user_message))
+        return best[2]
+    in_text, in_question = set(_link_tokens(text)), set(_link_tokens(user_message))
+    seen = in_text | in_question
+
+    def distinctive(title: str) -> set[str]:
+        return {t for t in _link_tokens(title) if len(t) >= 4 and t not in _LINK_STOPWORDS}
+
     scored = sorted(
-        (
-            (
-                len({t for t in _link_tokens(title) if len(t) >= 4 and t not in _LINK_STOPWORDS} & seen),
-                url,
-            )
-            for title, url in candidates
-        ),
+        ((len(distinctive(title) & seen), title, url) for title, url in candidates),
         reverse=True,
     )
-    if scored and scored[0][0] >= 1 and (len(scored) == 1 or scored[0][0] > scored[1][0]):
-        return f"{text} {scored[0][1]}"
-    return text
+    if not scored or scored[0][0] < (2 if strict else 1):
+        return None
+    if len(scored) > 1 and scored[0][0] <= scored[1][0]:
+        return None
+    words = distinctive(scored[0][1])
+    if strict and not (words & in_text and words & in_question):
+        return None
+    return scored[0][2]
+
+
+def append_missing_link(text: str, projects: list[dict], user_message: str = "") -> str:
+    """Append a project's URL to ``text`` when it has none and one clearly fits.
+
+    The project is the one :func:`_pick_link` finds (title in ``text``, else the
+    strict winner on distinctive title words shared with ``text`` plus
+    ``user_message``). If none fits, ``text`` is returned unchanged (a wrong link
+    is worse than none), as it is when ``text`` already contains an http(s) URL.
+    """
+    if _URL_RE.search(text):
+        return text
+    url = _pick_link(text, projects, user_message)
+    return f"{text} {url}" if url else text
+
+
+def repair_missing_link(text: str, projects: list[dict], messages: list[dict[str, str]]) -> str:
+    """Append a project link to a final answer that lacks one, conservatively.
+
+    ``messages`` is the conversation the answer replies to (last one the user's
+    question). The text is returned unchanged when it already has an http(s)
+    URL, is list-shaped, no project clearly fits (:func:`_pick_link`, strict), or
+    the chosen URL already appears in an earlier message of the conversation (a
+    follow-up need not repeat a link given before).
+    """
+    if _URL_RE.search(text) or is_list_shaped(text):
+        return text
+    question = messages[-1]["content"] if messages else ""
+    url = _pick_link(text, projects, question, strict=True)
+    if url is None or any(url in str(m.get("content", "")) for m in messages[:-1]):
+        return text
+    return f"{text} {url}"
 
 
 class ChatRequest:
@@ -1306,6 +1343,10 @@ class ChatReply:
         and ``stop_reason`` is ``"length_cap"``. ``output_tokens`` then holds
         the stream snapshot's count (the ``message_start`` placeholder, not a
         final figure); input and cache counts are real.
+    link_repaired : bool
+        True when the server appended a project link the model left out of the
+        answer (see ``repair_missing_link``; on a capped turn, the cap's own
+        ``append_missing_link``).
     """
 
     text: str
@@ -1319,6 +1360,7 @@ class ChatReply:
     tool_calls: tuple[dict[str, Any], ...] = ()
     tools_enabled: bool = False
     length_capped: bool = False
+    link_repaired: bool = False
 
 
 _USAGE_FIELDS = (
@@ -1385,9 +1427,9 @@ class ChatAgent:
         existed. When True the ``query_projects`` tool is offered and its calls
         are run here (see :meth:`respond`).
     knowledge_base : dict | None
-        Source of the tool's projects and tool vocabulary (and of the project
-        links the length cap appends); None loads the bundled knowledge base.
-        Unused unless ``tools_enabled`` or ``length_cap_enabled``.
+        Source of the tool's projects and tool vocabulary and of the project
+        links appended to an answer that lacks one; None loads the bundled
+        knowledge base.
     length_cap_enabled : bool
         When False (default) every model call is ``messages.create``, exactly
         as before. When True each call streams (``messages.stream``) and is
@@ -1417,9 +1459,8 @@ class ChatAgent:
         self._projects: list[dict] = []
         self._tool_names: list[str] = []
         self._tools: list[dict[str, Any]] = []
-        if tools_enabled or length_cap_enabled:
-            kb = knowledge_base if knowledge_base is not None else load_knowledge_base()
-            self._projects = kb["projects"]
+        kb = knowledge_base if knowledge_base is not None else load_knowledge_base()
+        self._projects = kb["projects"]
         if tools_enabled:
             self._tool_names = build_tool_vocabulary(kb)
             self._tools = [build_query_projects_tool(self._projects)]
@@ -1475,10 +1516,11 @@ class ChatAgent:
         **extra: Any,
     ) -> "ChatReply":
         """The final reply for an early-stopped call (no further model calls)."""
+        trimmed = trim_to_cap(capped.text)
+        text = append_missing_link(trimmed, self._projects, request.messages[-1]["content"])
         return ChatReply(
-            text=append_missing_link(
-                trim_to_cap(capped.text), self._projects, request.messages[-1]["content"]
-            ),
+            text=text,
+            link_repaired=text != trimmed,
             model=capped.model or self._model,
             stop_reason=LENGTH_CAP_STOP_REASON,
             input_tokens=totals["input_tokens"],
@@ -1489,6 +1531,16 @@ class ChatAgent:
             length_capped=True,
             **extra,
         )
+
+    def _final_answer(self, text: str, request: ChatRequest) -> dict[str, Any]:
+        """``ChatReply`` fields for a turn's final answer: its text and ``link_repaired``.
+
+        The one seam where an uncapped answer (plain path or the tool loop's
+        last call) passes through ``repair_missing_link``; the capped path does
+        its own append in ``_capped_reply``, so a link is never added twice.
+        """
+        repaired = repair_missing_link(text, self._projects, request.messages)
+        return {"text": repaired, "link_repaired": repaired != text}
 
     def respond(self, request: ChatRequest) -> "ChatReply":
         """Send messages to Claude, return the reply text with usage metadata.
@@ -1510,6 +1562,9 @@ class ChatAgent:
         round keeps the tool definitions (the history contains tool blocks, and
         the cached prefix stays identical) but sets ``tool_choice`` to none, so
         the model must answer in text.
+
+        A final answer with no http(s) URL gets one project link appended when
+        a project clearly fits (``repair_missing_link``); ``link_repaired`` says so.
 
         With ``length_cap_enabled`` the answer is capped at ``LENGTH_CAP_WORDS``
         words plus at most one appended project link, so it can run a little
@@ -1543,7 +1598,7 @@ class ChatAgent:
             if getattr(block, "type", None) == "text":
                 usage = getattr(response, "usage", None)
                 return ChatReply(
-                    text=block.text,
+                    **self._final_answer(block.text, request),
                     model=getattr(response, "model", None) or self._model,
                     stop_reason=getattr(response, "stop_reason", None),
                     input_tokens=_usage_count(usage, "input_tokens"),
@@ -1605,7 +1660,7 @@ class ChatAgent:
             for block in blocks:
                 if getattr(block, "type", None) == "text":
                     return ChatReply(
-                        text=block.text,
+                        **self._final_answer(block.text, request),
                         model=getattr(response, "model", None) or self._model,
                         stop_reason=getattr(response, "stop_reason", None),
                         input_tokens=totals["input_tokens"],
@@ -1778,6 +1833,7 @@ def build_chat_log(
             cache_creation_input_tokens=reply.cache_creation_input_tokens,
             answer_chars=len(reply.text),
             length_capped=reply.length_capped,
+            link_repaired=reply.link_repaired,
         )
         if reply.tools_enabled:
             record.update(model_calls=reply.model_calls, tool_calls=len(reply.tool_calls))

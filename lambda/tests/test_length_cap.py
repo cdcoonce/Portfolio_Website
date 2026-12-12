@@ -585,7 +585,8 @@ class TestAgentCapOn:
         client = StreamingFakeClient((chunked(LONG_PROSE), text_response(LONG_PROSE)))
         reply = ChatAgent(client=client, system_prompt="SYS").respond(_req())
         assert client.stream_calls == [] and len(client.create_calls) == 1
-        assert reply.text == LONG_PROSE and reply.length_capped is False
+        assert reply.length_capped is False
+        assert reply.text == LONG_PROSE + " https://charleslikesdata.com"  # link repair, not the cap
         explicit = ChatAgent(client=client, system_prompt="SYS", length_cap_enabled=False)
         explicit.respond(_req())
         assert client.stream_calls == []

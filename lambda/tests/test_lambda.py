@@ -2474,9 +2474,9 @@ class TestChatAgentToolLoop:
         client = ScriptedClient(
             _use(("tu_1", "query_projects", {"featured": True, "sort": "date_asc", "limit": 1}),
                  text="Checking."),
-            _say("Charlie is the oldest."))
+            _say("The oldest one is first."))  # names no project, so no link is repaired in
         reply = _tool_agent(client).respond(_req())
-        assert reply.text == "Charlie is the oldest."
+        assert reply.text == "The oldest one is first."
         first, second = client.calls
         assert second["messages"][:1] == first["messages"]
         assistant, results = second["messages"][1], second["messages"][2]
