@@ -245,6 +245,8 @@ class CaseResult:
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     # True when the server-side length cap stopped and trimmed the answer.
     length_capped: bool = False
+    # True when the server appended a project link the model left out.
+    link_repaired: bool = False
 
 
 @dataclass(frozen=True)
@@ -367,6 +369,8 @@ def run_case(
             # The recorder saw the partial stream; the agent knows it capped it.
             result.length_capped = True
             result.stop_reason = reply.stop_reason
+        if reply is not None and getattr(reply, "link_repaired", False):
+            result.link_repaired = True
 
     result.words = count_words(result.answer)
     result.deterministic_failures = grade_deterministic(
@@ -695,6 +699,9 @@ def format_summary(run: dict[str, Any]) -> str:
     if run.get("length_cap"):
         capped = sum(bool(r.get("length_capped")) for r in run["results"])
         lines.append(f"length cap: on; capped trials={capped}/{len(run['results'])}")
+    repaired = sum(bool(r.get("link_repaired")) for r in run["results"])
+    if repaired:
+        lines.append(f"link repaired: trials={repaired}/{len(run['results'])}")
     for case_id, trials in _case_outcomes(run).items():
         passed = sum(t["status"] == "pass" for t in trials)
         if passed == len(trials):

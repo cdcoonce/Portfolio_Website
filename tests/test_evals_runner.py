@@ -1390,6 +1390,38 @@ class TestLengthCapEvals:
         assert "capped trials" not in format_summary(off)
 
 
+class TestLinkRepairEvals:
+    ANSWER = "The Oura Ring Health Data Pipeline loads daily readings into Snowflake."
+
+    def case(self, **kwargs):
+        return make_case(
+            "fact-oura", "fact",
+            messages=({"role": "user", "content": "How does the Oura pipeline work?"},),
+            must_include=("Snowflake",), **kwargs,
+        )
+
+    def test_a_repaired_link_is_recorded_per_trial_and_satisfies_the_url_check(self):
+        run = evaluate([self.case(must_include_url=True)], agent=agent_saying(self.ANSWER),
+                       arm="tools", use_judge=False)
+        result = only(run)
+        assert result["link_repaired"] is True and result["length_capped"] is False
+        assert result["answer"].startswith(self.ANSWER + " https://")
+        assert result["status"] == "pass"
+
+    def test_an_untouched_answer_records_false(self):
+        run = evaluate([self.case()], agent=agent_saying("Sorry, no."), arm="tools",
+                       use_judge=False)
+        assert only(run)["link_repaired"] is False
+
+    def test_summary_counts_repaired_trials(self):
+        run = evaluate([self.case()], agent=agent_saying(self.ANSWER), arm="tools",
+                       use_judge=False, trials=2)
+        assert "link repaired: trials=2/2" in format_summary(run)
+        none = evaluate([self.case()], agent=agent_saying("Sorry, no."), arm="tools",
+                        use_judge=False)
+        assert "link repaired" not in format_summary(none)
+
+
 class TestLengthCapCli:
     def test_cap_is_off_by_default_for_the_tools_arm(self, dataset_path, tmp_path):
         code, factory = run_cli(["--arm", "tools", "--no-judge"], dataset_path, tmp_path)
