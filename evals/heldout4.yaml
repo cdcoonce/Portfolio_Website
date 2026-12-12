@@ -1,6 +1,6 @@
 # Fourth held-out question set for the portfolio chat agent ("Ask AI"): LONG-ANSWER requests.
-# Purpose: check that detail requests get a complete answer of bounded length (max_words: 350 is the
-# prompt's 250-word guide plus slack; it was 170 while a 150-word cap was enforced), without making ordinary short answers longer or shorter (the five ctrl cases stay at
+# Purpose: check that detail requests get a complete answer of bounded length (max_words: 350 catches a
+# runaway answer; it was 170 while a 150-word cap was enforced), without making ordinary short answers longer or shorter (the five ctrl cases stay at
 # max_sentences: 4). Written against the exact system prompt the bot receives (built with
 # evals.runner.build_agent_prompt); every fact in a rubric appears in that prompt. Line references
 # (L54 ...) point into that prompt: per-project entries L54-L632, Technology Index L633+, Project Index L707+.

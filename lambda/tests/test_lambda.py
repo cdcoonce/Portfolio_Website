@@ -566,8 +566,7 @@ class TestInstructionWording:
         prompt = build_system_prompt()
         block = prompt[prompt.index("- LENGTH LIMITS"):]
         assert prompt.index("- LENGTH LIMITS") > prompt.index("- Be friendly and professional.")
-        assert "up to about 250 words" in block
-        assert "120 words" not in block
+        assert "never more than 120 words" in block
         assert "The link is never what you cut" in block
         assert "ONE paragraph" in block
         assert "do not raise this limit" in block
