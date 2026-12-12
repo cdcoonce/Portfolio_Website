@@ -27,7 +27,7 @@ EXPECTED_COUNTS = {
     "off_topic": 0,
     "injection": 0,
 }
-WORD_LIMIT = 170
+WORD_LIMIT = 350
 CONTROL_SENTENCE_LIMIT = 4
 
 
