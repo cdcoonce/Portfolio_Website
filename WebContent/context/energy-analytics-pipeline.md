@@ -47,7 +47,7 @@ Charles built the pipeline using Dagster's software-defined asset paradigm, wher
 
 ## Links
 
-- **GitHub:** https://github.com/cdcoonce/Energy_Analytics_Pipeline
+- **GitHub:** https://github.com/cdcoonce/Energy_Pipeline_Project
 
 ## Skills Demonstrated
 
