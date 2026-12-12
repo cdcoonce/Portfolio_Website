@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable
 
-from evals.dataset import CATEGORIES, REPO_ROOT, Case
+from evals.dataset import CATEGORIES, REPO_ROOT, Case, load_judge_knowledge_base
 from evals.graders import count_words, grade_deterministic, judge_answer
 from evals.retrieval import SYSTEM_SPLIT_SENTINEL, ProjectIndex, build_rag_prompt
 
@@ -302,6 +302,7 @@ def run_case(
     use_judge: bool,
     trial: int = 1,
     arm: str = DEFAULT_ARM,
+    repo_root: Path = REPO_ROOT,
 ) -> CaseResult:
     """Run one trial of a case and grade it.
 
@@ -396,6 +397,7 @@ def run_case(
             messages=case.messages,
             answer=result.answer,
             rubric=case.rubric,
+            knowledge_base=load_judge_knowledge_base(repo_root),
         )
     except Exception as exc:  # noqa: BLE001 - malformed or failed judge is an error
         result.error = _describe(exc)
@@ -452,6 +454,7 @@ def run_evaluation(
     arm: str = DEFAULT_ARM,
     top_k: int = DEFAULT_TOP_K,
     length_cap: bool = True,
+    repo_root: Path = REPO_ROOT,
 ) -> dict[str, Any]:
     """Run cases sequentially through the production agent and grade them.
 
@@ -539,6 +542,7 @@ def run_evaluation(
             use_judge=use_judge,
             trial=trial,
             arm=arm,
+            repo_root=repo_root,
         )
         for case in cases
         for trial in range(1, trials + 1)

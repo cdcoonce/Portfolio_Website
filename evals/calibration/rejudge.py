@@ -19,6 +19,7 @@ from typing import Any, Callable, Mapping
 
 from evals.calibration.sample import RESULTS_DIR, load_datasets
 from evals.credentials import KEYCHAIN_SERVICE, resolve_api_key
+from evals.dataset import REPO_ROOT, DatasetError, load_judge_knowledge_base
 from evals.graders import DEFAULT_JUDGE_MODEL, judge_answer
 
 DEFAULT_KEY = Path(__file__).resolve().parent / "sample_key.json"
@@ -53,9 +54,15 @@ def rejudge(
     datasets: Mapping[str, list[Any]],
     results_dir: Path,
     judge: Callable[..., Any],
+    repo_root: Path = REPO_ROOT,
 ) -> dict[str, dict[str, str]]:
-    """Judge every keyed item once; ``judge(messages=, answer=, rubric=)`` returns a verdict."""
+    """Judge every keyed item once.
+
+    ``judge(messages=, answer=, rubric=, knowledge_base=)`` returns a verdict;
+    ``knowledge_base`` is the whole knowledge base text.
+    """
     cases = {c.id: c for cs in datasets.values() for c in cs}
+    knowledge_base = load_judge_knowledge_base(repo_root)
     out: dict[str, dict[str, str]] = {}
     for item_id, meta in sorted(key.items(), key=lambda kv: kv[1].get("number", 0)):
         case = cases.get(meta["case_id"])
@@ -65,6 +72,7 @@ def rejudge(
             messages=case.messages,
             answer=_answer(item_id, meta, results_dir),
             rubric=case.rubric,
+            knowledge_base=knowledge_base,
         )
         out[item_id] = {"verdict": verdict.verdict, "reasoning": verdict.reason}
     return out
@@ -108,7 +116,7 @@ def main(
         result = rejudge(
             key, load_datasets() if datasets is None else datasets, args.results_dir, judge
         )
-    except RejudgeError as err:
+    except (RejudgeError, DatasetError) as err:
         print(f"error: {err}", file=sys.stderr)
         return 2
     args.out.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")

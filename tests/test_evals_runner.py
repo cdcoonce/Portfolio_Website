@@ -246,10 +246,11 @@ class TestPromptCaching:
         assert run["token_totals"]["cache_creation_input_tokens"] == 60
         assert run["token_totals"]["input_tokens"] == 200
 
-    def test_judge_call_is_not_cached(self):
+    def test_judge_call_caches_only_the_knowledge_base_block(self):
         judge = judge_saying()
         evaluate([make_case(must_include=(), rubric="r")], judge=judge)
-        assert "cache_control" not in json.dumps(judge.calls[0])
+        assert json.dumps(judge.calls[0]).count("cache_control") == 1
+        assert "cache_control" not in json.dumps(judge.calls[0]["messages"])
 
     def test_summary_header_and_tokens_line_show_cache(self):
         agent = FakeClient(lambda kw: response(
@@ -308,6 +309,24 @@ class TestCaseStatus:
         )
         assert result["status"] == "fail"
         assert "Google" in result["deterministic_failures"][0]
+        assert judge.calls == []
+
+    def test_judge_gets_the_whole_knowledge_base_as_a_cached_system_block(self, tmp_path):
+        (tmp_path / "WebContent" / "context").mkdir(parents=True)
+        (tmp_path / "WebContent" / "context" / "kb.md").write_text("KB-FACT 77% to 80%")
+        judge = judge_saying()
+        evaluate([make_case(must_include=(), rubric="r")], judge=judge, repo_root=tmp_path)
+        block = judge.calls[0]["system"][1]
+        assert "KB-FACT 77% to 80%" in block["text"]
+        assert block["cache_control"] == {"type": "ephemeral"}
+
+    def test_missing_knowledge_base_is_an_error_never_a_silent_fallback(self, tmp_path):
+        judge = judge_saying()
+        result = only(
+            evaluate([make_case(must_include=(), rubric="r")], judge=judge, repo_root=tmp_path)
+        )
+        assert result["status"] == "error"
+        assert "knowledge base" in result["error"]
         assert judge.calls == []
 
     def test_judge_pass_passes(self):

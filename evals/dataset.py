@@ -237,6 +237,23 @@ def _validate_case(raw: Any, index: int, seen: set[str], repo_root: Path) -> Cas
     )
 
 
+def load_judge_knowledge_base(repo_root: Path = REPO_ROOT) -> str:
+    """Return every ``WebContent/context/*.md`` file as one byte-stable block.
+
+    Files are sorted by path, each under a ``=== path ===`` header. This is the
+    same corpus ``scripts/build_knowledge_base.py`` compiles into the agent's
+    knowledge base. Raises :class:`DatasetError` when there is none, so the
+    judge never silently runs without it.
+    """
+    files = sorted((repo_root / "WebContent" / "context").glob("*.md"))
+    if not files:
+        raise DatasetError(f"knowledge base not found: no WebContent/context/*.md in {repo_root}")
+    return "\n\n".join(
+        f"=== {path.relative_to(repo_root).as_posix()} ===\n{path.read_text(encoding='utf-8')}"
+        for path in files
+    )
+
+
 def load_dataset(
     path: Path = DEFAULT_DATASET_PATH, *, repo_root: Path = REPO_ROOT
 ) -> list[Case]:

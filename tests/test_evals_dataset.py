@@ -5,7 +5,13 @@ from pathlib import Path
 import pytest
 import yaml
 
-from evals.dataset import CATEGORIES, DatasetError, count_by_category, load_dataset
+from evals.dataset import (
+    CATEGORIES,
+    DatasetError,
+    count_by_category,
+    load_judge_knowledge_base,
+    load_dataset,
+)
 
 @pytest.fixture(scope="session")
 def base_url() -> None:
@@ -360,3 +366,33 @@ class TestCountByCategory:
         assert counts["fact"] == 1
         assert counts["injection"] == 0
         assert set(counts) == set(CATEGORIES)
+
+
+class TestLoadJudgeKnowledgeBase:
+    def test_all_markdown_files_sorted_by_path_under_headers(self, repo):
+        (repo / "WebContent" / "context").mkdir(parents=True)
+        ctx = repo / "WebContent" / "context"
+        (ctx / "b.md").write_text("BBB")
+        (ctx / "a.md").write_text("AAA")
+        (ctx / "ignore.txt").write_text("NO")
+        text = load_judge_knowledge_base(repo)
+        assert text == (
+            "=== WebContent/context/a.md ===\nAAA\n\n=== WebContent/context/b.md ===\nBBB"
+        )
+
+    def test_is_byte_stable_between_calls(self, repo):
+        (repo / "WebContent" / "context").mkdir(parents=True)
+        (repo / "WebContent" / "context" / "a.md").write_text("AAA")
+        assert load_judge_knowledge_base(repo) == load_judge_knowledge_base(repo)
+
+    def test_no_knowledge_base_fails_loudly(self, tmp_path):
+        with pytest.raises(DatasetError, match="knowledge base"):
+            load_judge_knowledge_base(tmp_path)
+
+    def test_the_real_knowledge_base_contains_every_case_source(self):
+        from evals.calibration.sample import DATASET_FILES
+
+        kb = load_judge_knowledge_base()
+        for name in (*DATASET_FILES, "link_retention"):
+            for case in load_dataset(Path("evals") / f"{name}.yaml"):
+                assert case.source is None or f"=== {case.source} ===" in kb

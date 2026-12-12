@@ -255,10 +255,11 @@ def test_committed_adjudication_matches_the_committed_key():
     here = Path(score.__file__).resolve().parent
     adj = json.loads((here / "adjudication.json").read_text(encoding="utf-8"))
     key = json.loads((here / "sample_key.json").read_text(encoding="utf-8"))
-    assert len(adj["rulings"]) == 5
+    assert len(adj["rulings"]) == 7
     for ruling in adj["rulings"]:
         meta = key[ruling["item_id"]]
         assert ruling["case"] == f"{meta['dataset']}/{meta['case_id']}"
         assert ruling["cause"] in {"judge_error", "rubric_defect", "judge_right"}
         assert ruling["final_verdict"] in {"pass", "fail"}
-        assert (ruling["adjudicated_by"], ruling["date"]) == ("owner", "2026-12-08")
+        assert ruling["adjudicated_by"] == "owner"
+        assert ruling["date"] in {"2026-12-08", "2026-12-11"}
