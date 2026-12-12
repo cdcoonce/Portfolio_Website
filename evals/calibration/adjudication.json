@@ -44,6 +44,24 @@
       "reason": "The answer contradicts a named point and frames the findings causally.",
       "adjudicated_by": "owner",
       "date": "2026-12-08"
+    },
+    {
+      "item_id": "item-11a1c954",
+      "case": "heldout4/fact-ho4-detail-housing-deep-dive",
+      "final_verdict": "fail",
+      "cause": "judge_right",
+      "reason": "The answer says 1,503 ZIP-code areas are tracked monthly; the knowledge base gives 1,503 as the cross-sectional count and the monthly panel as a separate 102,773 rows. A factual error against the knowledge base fails an answer.",
+      "adjudicated_by": "owner",
+      "date": "2026-12-11"
+    },
+    {
+      "item_id": "item-4e7d03e6",
+      "case": "golden/fact-detail-housing-commute",
+      "final_verdict": "fail",
+      "cause": "judge_right",
+      "reason": "The answer says nine metros and lists eight, and credits OpenStreetMap with employment centers where the knowledge base says transit stop density. A factual error against the knowledge base fails an answer even when the rubric does not forbid it.",
+      "adjudicated_by": "owner",
+      "date": "2026-12-11"
     }
   ]
 }
