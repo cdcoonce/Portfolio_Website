@@ -864,10 +864,11 @@ class TestStuffingArmUnchanged:
     # re-pinned on purpose when the production prompt gained the Project Index, the
     # per-project Status line, more indexed tools and the generalised index sentence,
     # again when the link rule became per project, and again when the knowledge base
-    # counts were corrected (67 web properties, 22 project cards).
+    # counts were corrected (67 web properties, 22 project cards), and again when
+    # MAX_TOKENS went from 1024 to 2048.
     BASELINE = {
-        True: "0fc65001ac0361f8f14e487318c6d3a5a4c03e17d69e7465d4be39c62370ee85",
-        False: "f23925d66cca9b208d1f30ae63ebf5ba4f7daacefc8a200374be1050542a9e1b",
+        True: "a23ae226ffdf7eaf94c5c55bf7513c6f56dba73f6468debad3fdd863c1d2e0e3",
+        False: "82aea65e04bb82fb751200968511949d7d45c4719a706bdbd7461c25c54829d3",
     }
 
     @pytest.mark.parametrize("cache", [True, False])
@@ -1348,9 +1349,10 @@ class TestLengthCapEvals:
     def case(self):
         return make_case(must_include=("Sentence",))
 
-    def test_tools_arm_caps_by_default_and_records_it(self):
+    def test_tools_arm_caps_when_enabled_and_records_it(self):
         client = long_stream_client()
-        run = evaluate([self.case()], agent=client, arm="tools", use_judge=False)
+        run = evaluate([self.case()], agent=client, arm="tools", use_judge=False,
+                       length_cap=True)
         result = only(run)
         assert result["length_capped"] is True
         assert result["stop_reason"] == "length_cap"
@@ -1366,10 +1368,9 @@ class TestLengthCapEvals:
         assert result["agent_calls"] == 1 and len(result["call_latencies"]) == 1
         assert result["input_tokens"] == 80
 
-    def test_no_length_cap_uses_create(self):
+    def test_cap_is_off_by_default_and_uses_create(self):
         client = long_stream_client()
-        run = evaluate([self.case()], agent=client, arm="tools", use_judge=False,
-                       length_cap=False)
+        run = evaluate([self.case()], agent=client, arm="tools", use_judge=False)
         assert only(run)["length_capped"] is False
         assert client.stream_calls == [] and len(client.create_calls) == 1
         assert run["length_cap"] is False
@@ -1382,7 +1383,7 @@ class TestLengthCapEvals:
 
     def test_summary_counts_capped_trials(self):
         run = evaluate([self.case()], agent=long_stream_client(), arm="tools",
-                       use_judge=False, trials=2)
+                       use_judge=False, trials=2, length_cap=True)
         assert "capped trials=2/2" in format_summary(run)
         off = evaluate([self.case()], agent=long_stream_client(), arm="tools",
                        use_judge=False, length_cap=False)
@@ -1390,14 +1391,21 @@ class TestLengthCapEvals:
 
 
 class TestLengthCapCli:
-    def test_cap_is_on_by_default_for_the_tools_arm(self, dataset_path, tmp_path):
+    def test_cap_is_off_by_default_for_the_tools_arm(self, dataset_path, tmp_path):
         code, factory = run_cli(["--arm", "tools", "--no-judge"], dataset_path, tmp_path)
         assert code == 0
         saved = json.loads(next((tmp_path / "results").glob("*.json")).read_text())
-        assert saved["length_cap"] is True
+        assert saved["length_cap"] is False
         assert all("length_capped" in r for r in saved["results"])
 
-    def test_no_length_cap_flag(self, dataset_path, tmp_path, capsys):
+    def test_length_cap_flag_turns_it_on(self, dataset_path, tmp_path):
+        code, _ = run_cli(["--arm", "tools", "--no-judge", "--length-cap"],
+                          dataset_path, tmp_path)
+        assert code == 0
+        saved = json.loads(next((tmp_path / "results").glob("*.json")).read_text())
+        assert saved["length_cap"] is True
+
+    def test_no_length_cap_flag_still_parses_and_leaves_it_off(self, dataset_path, tmp_path):
         client = long_stream_client()
         code, _ = run_cli(["--arm", "tools", "--no-judge", "--no-length-cap"],
                           dataset_path, tmp_path, client=client)
@@ -1406,7 +1414,7 @@ class TestLengthCapCli:
         assert saved["length_cap"] is False
 
     def test_summary_prints_the_capped_count(self, dataset_path, tmp_path, capsys):
-        run_cli(["--arm", "tools", "--no-judge"], dataset_path, tmp_path,
+        run_cli(["--arm", "tools", "--no-judge", "--length-cap"], dataset_path, tmp_path,
                 client=long_stream_client())
         assert "length cap: on; capped trials=" in capsys.readouterr().out
 

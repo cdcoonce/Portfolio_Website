@@ -60,7 +60,9 @@ class EmptyResponseError(ChatAgentError):
 
 
 MODEL_ID = "claude-haiku-4-5-20251001"
-MAX_TOKENS = 1024
+# Safety stop against a runaway answer, not a length control (longest observed
+# answer with the cap off used 622 output tokens).
+MAX_TOKENS = 2048
 _knowledge_base: dict | None = None
 
 
@@ -811,21 +813,21 @@ def tools_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
 
 
 def length_cap_enabled_from_env(env: Mapping[str, str] | None = None) -> bool:
-    """Whether the server-side length cap is on. On unless switched off.
+    """Whether the server-side length cap is on. Off unless switched on.
 
-    ``CHAT_LENGTH_CAP_ENABLED`` set to ``0``, ``false``, ``off`` or ``no``
-    (case-insensitive) turns it off; unset or anything else leaves it on.
+    ``CHAT_LENGTH_CAP_ENABLED`` set to ``1``, ``true``, ``on`` or ``yes``
+    (case-insensitive, trimmed) turns it on; unset, empty or anything else
+    leaves it off, so answers are complete.
     """
     source = os.environ if env is None else env
-    return str(source.get(LENGTH_CAP_ENV_VAR, "")).strip().lower() not in (
-        "0",
-        "false",
-        "off",
-        "no",
+    return str(source.get(LENGTH_CAP_ENV_VAR, "")).strip().lower() in (
+        "1",
+        "true",
+        "on",
+        "yes",
     )
 
 
-# ---------------------------------------------------------------------------
 # Length cap guard: pure functions, no I/O. The agent streams the model's
 # answer and stops generation once ``should_stop`` fires, then ``trim_to_cap``
 # and ``append_missing_link`` shape what is returned.
