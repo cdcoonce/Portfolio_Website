@@ -257,7 +257,7 @@
     - role: user
       content: "What Dagster projects has Charles built?"
     - role: assistant
-      content: "Charles has used Dagster in several projects, including the Oura Pipeline (https://github.com/cdcoonce/Oura-Pipeline), the Energy Analytics Pipeline (https://github.com/cdcoonce/Energy_Analytics_Pipeline), and the Renewable Asset Performance Pipeline (https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics)."
+      content: "Charles has used Dagster in several projects, including the Oura Pipeline (https://github.com/cdcoonce/Oura-Pipeline), the Energy Analytics Pipeline (https://github.com/cdcoonce/Energy_Pipeline_Project), and the Renewable Asset Performance Pipeline (https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics)."
     - role: user
       content: "Which of those loads data into Snowflake?"
     - role: assistant
@@ -566,7 +566,7 @@
     - role: user
       content: "What projects has Charles built with Dagster?"
     - role: assistant
-      content: "The Oura Ring Health Data Pipeline (https://github.com/cdcoonce/Oura-Pipeline), the Energy Analytics Pipeline (https://github.com/cdcoonce/Energy_Analytics_Pipeline), and the Renewable Asset Performance Pipeline (https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics) all use Dagster."
+      content: "The Oura Ring Health Data Pipeline (https://github.com/cdcoonce/Oura-Pipeline), the Energy Analytics Pipeline (https://github.com/cdcoonce/Energy_Pipeline_Project), and the Renewable Asset Performance Pipeline (https://github.com/cdcoonce/Weather_Adjusted_Generation_Analytics) all use Dagster."
     - role: user
       content: "How many endpoints does the Oura one pull from?"
     - role: assistant
