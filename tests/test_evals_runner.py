@@ -867,8 +867,8 @@ class TestStuffingArmUnchanged:
     # counts were corrected (67 web properties, 22 project cards), and again when
     # MAX_TOKENS went from 1024 to 2048.
     BASELINE = {
-        True: "a23ae226ffdf7eaf94c5c55bf7513c6f56dba73f6468debad3fdd863c1d2e0e3",
-        False: "82aea65e04bb82fb751200968511949d7d45c4719a706bdbd7461c25c54829d3",
+        True: "a03e52ff629ff31025de09d8bc40fcee912f2de401ef7626cc2edae71adbda5f",
+        False: "688ca0f6453f47c75f72db6d8d04794d4ac1420d88375ef52e1d01f062ad3afb",
     }
 
     @pytest.mark.parametrize("cache", [True, False])

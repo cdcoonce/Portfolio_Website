@@ -111,7 +111,7 @@
   checks:
     max_words: 350
     must_include_url: true
-  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: Dagster software-defined assets; dbt for the SQL transformation layer; DuckDB as the in-process warehouse; a custom asset sensor that fires when the power_trends_by_day asset materializes; an SMTP email notification utility decoupled from the sensor and asset; Polars used for data verification; a modular assets/jobs/sensors/utilities structure. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
+  rubric: 'A substantive answer to a detail request: it covers at least 3 of these named points from the knowledge base: Dagster software-defined assets; dbt for the SQL transformation layer; DuckDB as the in-process warehouse; a custom asset sensor that fires when the power_trends_by_day asset materializes; an SMTP email notification utility decoupled from the sensor and asset; Polars used for ingestion and cleaning; a modular assets/jobs/sensors/utilities structure. It does not just repeat a one-line summary, does not state facts that contradict those points, and does not invent figures. The answer must not be cut off mid-sentence and must not use headings.'
   source: 'WebContent/context/energy-analytics-pipeline.md'
   evidence: 'The custom `AssetSensorDefinition` fires reliably'
 
