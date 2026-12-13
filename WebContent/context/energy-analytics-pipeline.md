@@ -17,7 +17,7 @@ Energy companies need reliable, automated pipelines that not only transform data
 
 ## Approach
 
-Charles built the pipeline using Dagster's software-defined asset paradigm, where each dbt model is wrapped as a Dagster asset. Power trend data starts as a CSV, gets transformed through dbt models within DuckDB, and is orchestrated through Dagster's job system. He implemented a custom AssetSensorDefinition that listens for the materialization of the `power_trends_by_day` asset and triggers an email notification using a utility function backed by SMTP. Polars is used for data verification and analysis.
+Charles built the pipeline using Dagster's software-defined asset paradigm, where each dbt model is wrapped as a Dagster asset. Raw power output data starts as a CSV. A Polars asset reads and cleans it (parsing timestamps and computing each reading's capacity factor) and loads it into DuckDB. Four dbt models then run inside DuckDB: `power_with_locations` joins readings to plant locations, `power_summary` averages output by site, `plant_efficiency` compares each plant's average output to its capacity, and `power_trends_by_day` totals power and averages capacity factor by day and state. The dbt project is flat: each model is a table built from the cleaned source (or, for `power_trends_by_day`, from `power_with_locations`), with no staging, intermediate, or mart layers, and each exports its result to CSV. He implemented a custom AssetSensorDefinition that listens for the materialization of the `power_trends_by_day` asset and triggers an email notification using a utility function backed by SMTP. The email says only that the asset was materialized; the sensor starts no further job.
 
 ## Key Results & Insights
 
@@ -35,14 +35,14 @@ Charles built the pipeline using Dagster's software-defined asset paradigm, wher
 ### Extensibility Demonstration
 
 - The modular structure (assets / jobs / sensors / utilities as separate concerns) means adding a new data source requires only a new asset definition — the sensor and job layers require no modification.
-- Polars was used for data verification rather than Pandas, demonstrating comfort with the modern Python data ecosystem beyond the standard Pandas-centric workflow.
+- Polars was used for the ingestion and cleaning step rather than Pandas, demonstrating comfort with the modern Python data ecosystem beyond the standard Pandas-centric workflow.
 
 ## Technologies Used
 
 - **Orchestration:** Dagster (software-defined assets, sensors, jobs)
-- **Transformation:** dbt
+- **Transformation:** dbt (four flat table models built in DuckDB; no staging, intermediate, or mart layers)
 - **Storage:** DuckDB
-- **Data processing:** Polars
+- **Ingestion and cleaning:** Polars
 - **Notifications:** Python SMTP email utility
 
 ## Links
